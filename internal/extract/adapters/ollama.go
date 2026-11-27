@@ -47,7 +47,7 @@ func (o *Ollama) Name() string { return "ollama:" + o.model }
 
 func (o *Ollama) Extract(ctx context.Context, in extract.ExtractInput) (extract.ExtractOutput, error) {
 	system := fmt.Sprintf(extractSystem, rosterBlock(in))
-	user := "Conversation slice:\n\n" + in.Chunk.Rendered
+	user := extractUser(in)
 
 	var out extract.ExtractOutput
 	if err := o.chat(ctx, "extract", system, user, extractSchema, &out); err != nil {

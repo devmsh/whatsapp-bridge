@@ -1,5 +1,6 @@
-// Command extract-eval measures the task extractor against tasks a person
-// labelled by hand.
+// Command extract-eval measures the theme extractor against tasks a person
+// labelled by hand. It reports themes kept, and how many labelled tasks the
+// kept items cover — over all labels, and over the ones that are mine.
 //
 // Why it exists: "the local model looks good enough" is not a decision anybody
 // can defend six months later, and a model upgrade that quietly loses recall
@@ -31,19 +32,6 @@ import (
 	"whatsapp-bridge-v2/internal/extract"
 	"whatsapp-bridge-v2/internal/extract/adapters"
 )
-
-// The bar from the design. Printed as pass or fail so the answer is not a
-// matter of reading a table hopefully.
-const (
-	barPrecision = 0.85
-	barRecall    = 0.75
-	barOwner     = 0.90
-	barP50MS     = 30000
-)
-
-// matchTitle is how close two titles must be to count as the same task when
-// the evidence message ids differ.
-const matchTitle = 0.6
 
 // expectedTask is one task a person says is really in the conversation.
 type expectedTask struct {
@@ -160,97 +148,41 @@ func main() {
 		rows = append(rows, score(store, ex, cases, *verbose))
 	}
 	printTable(rows)
-	printConfidenceSweep(rows)
 }
 
 // ---------------------------------------------------------------- scoring
 
+// The golden set was labelled as atomic tasks: every piece of work, for
+// anybody. The extractor now returns a few THEMES, and only work on me or
+// asked by me. So precision against the labels means nothing any more. What
+// is measured instead:
+//
+//   - themes kept per slice (fewer is the goal)
+//   - recall: labelled tasks whose evidence message is behind any kept item
+//   - recall mine: the same, over labelled tasks that are mine or asked by
+//     me (the evidence message is from me, or the owner is me)
+
+type sliceScore struct {
+	Name     string
+	Themes   int // distinct themes kept (new and attached)
+	Items    int // kept items
+	Gold     int
+	Covered  int
+	GoldMine int
+	MineHit  int
+	Chunks   int
+	Failed   int
+	res      extract.Result
+}
+
 type scoreRow struct {
-	Engine string
-	Cases  int
-	Chunks int
-
-	Expected int // tasks a person labelled
-	Kept     int // tasks that survived checking
-	Matched  int // kept tasks that a person also labelled
-	Found    int // labelled tasks the model found
-
-	// Owner is scored only where the evidence message carried a mention or was
-	// a reply. Elsewhere the chat does not say who must act, so "unknown" is
-	// the right answer and a score would be measuring luck.
-	OwnerAsked int
-	OwnerRight int
-
-	BadQuotes    int // model invented a quote (caught by verify)
-	Unverifiable int // kept task whose quote is not in the raw message
-	Failed       int // chats that could not be read at all
-	FailedChunks int // model calls that errored
+	Engine       string
+	Slices       []sliceScore
+	FailedChunks int
 	LastError    string
-
-	MS []int64
-
-	// cases keeps each run so the same numbers can be recomputed at a
-	// different confidence floor without asking the model again.
-	cases []scoredCase
-}
-
-type scoredCase struct {
-	c   evalCase
-	res extract.Result
-}
-
-// atConfidence rescores this engine counting only proposals the model was at
-// least min sure of. The model is asked to spread its range; this says whether
-// the range is worth anything.
-func (r scoreRow) atConfidence(min float64) scoreRow {
-	out := scoreRow{Engine: r.Engine, Cases: r.Cases, Chunks: r.Chunks, MS: r.MS}
-	for _, sc := range out.casesOf(r) {
-		out.Expected += len(sc.c.Expected)
-		taken := make([]bool, len(sc.c.Expected))
-		for _, o := range sc.res.Outcomes {
-			if !o.Kept || o.Confidence < min {
-				continue
-			}
-			out.Kept++
-			idx := matchExpected(sc.c.Expected, taken, o)
-			if idx < 0 {
-				continue
-			}
-			taken[idx] = true
-			out.Matched++
-			out.Found++
-			if want := sc.c.Expected[idx].OwnerJID; want != "" && o.Resolvable {
-				out.OwnerAsked++
-				if sameJID(want, o.OwnerJID) {
-					out.OwnerRight++
-				}
-			}
-		}
-	}
-	return out
-}
-
-func (scoreRow) casesOf(r scoreRow) []scoredCase { return r.cases }
-
-func (r scoreRow) precision() float64 {
-	if r.Kept == 0 {
-		return 0
-	}
-	return float64(r.Matched) / float64(r.Kept)
-}
-
-func (r scoreRow) recall() float64 {
-	if r.Expected == 0 {
-		return 0
-	}
-	return float64(r.Found) / float64(r.Expected)
-}
-
-func (r scoreRow) ownerOK() float64 {
-	if r.OwnerAsked == 0 {
-		return 1
-	}
-	return float64(r.OwnerRight) / float64(r.OwnerAsked)
+	Unverifiable int
+	MS           []int64
+	Reasons      map[extract.RejectReason]int
 }
 
 func (r scoreRow) p50() int64 {
@@ -262,130 +194,167 @@ func (r scoreRow) p50() int64 {
 	return s[len(s)/2]
 }
 
-func (r scoreRow) passes() bool {
-	if r.FailedChunks > 0 {
-		return false
-	}
-	return r.precision() >= barPrecision && r.recall() >= barRecall &&
-		r.ownerOK() >= barOwner && r.Unverifiable == 0 && r.p50() <= barP50MS
-}
-
 func score(store *db.Store, ex extract.Extractor, cases []evalCase, verbose bool) scoreRow {
-	row := scoreRow{Engine: ex.Name(), Cases: len(cases)}
+	row := scoreRow{Engine: ex.Name(), Reasons: map[extract.RejectReason]int{}}
 	deps := extract.Deps{Store: store, Extractor: ex, Loc: riyadh(), DryRun: true}
+	me, _, _ := store.GetSyncState(db.OwnJIDKey)
 
 	for _, c := range cases {
 		fmt.Fprintf(os.Stderr, "  %s · %s\n", ex.Name(), c.Name)
+		sl := sliceScore{Name: c.Name, Gold: len(c.Expected)}
 		res, err := extract.Run(context.Background(), deps,
 			extract.RunSpec{ChatJID: c.ChatJID, Since: int64(c.Since),
 				Until: int64(c.Until), RunID: "eval"}, nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "    could not read: %v\n", err)
-			row.Failed++
+			sl.Failed++
+			row.Slices = append(row.Slices, sl)
 			continue
 		}
-
-		row.cases = append(row.cases, scoredCase{c: c, res: res})
-		row.Chunks += res.Chunks
+		sl.res = res
+		sl.Chunks = res.Chunks
 		row.FailedChunks += res.FailedChunks
 		if res.LastError != "" {
 			row.LastError = res.LastError
 		}
 		row.MS = append(row.MS, res.ChunkMS...)
-		row.Expected += len(c.Expected)
-		row.BadQuotes += res.Rejections[extract.RejectBadQuote]
+		for k, v := range res.Rejections {
+			row.Reasons[k] += v
+		}
 
-		// Each labelled task may be found at most once, so a model cannot
-		// score twice for proposing the same thing in two shapes.
-		taken := make([]bool, len(c.Expected))
-
+		kept := map[string]bool{}
+		themes := map[int64]bool{}
 		for _, o := range res.Outcomes {
 			if !o.Kept {
-				if verbose {
-					fmt.Fprintf(os.Stderr, "    drop [%s] %s\n      cited %s: %s\n",
-						o.Reason, o.Title, o.EvidenceID, o.Evidence)
-				}
 				continue
 			}
-			row.Kept++
+			sl.Items++
+			themes[o.ThemeID] = true
+			kept[o.EvidenceID] = true
 			if !quoteIsReal(store, c.ChatJID, o.EvidenceID, o.Evidence) {
 				row.Unverifiable++
 				fmt.Fprintf(os.Stderr, "    !! quote not in message %s: %q\n", o.EvidenceID, o.Evidence)
 			}
+		}
+		sl.Themes = len(themes)
 
-			idx := matchExpected(c.Expected, taken, o)
-			if idx < 0 {
-				if verbose {
-					fmt.Fprintf(os.Stderr, "    extra  (%.1f) %s\n      quoted: %s\n",
-						o.Confidence, o.Title, o.Evidence)
+		for _, e := range c.Expected {
+			hit := false
+			for _, id := range e.ids() {
+				if kept[id] {
+					hit = true
 				}
-				continue
 			}
-			taken[idx] = true
-			row.Matched++
-			row.Found++
-			if want := c.Expected[idx].OwnerJID; want != "" && o.Resolvable {
-				row.OwnerAsked++
-				if sameJID(want, o.OwnerJID) {
-					row.OwnerRight++
-				} else if verbose {
-					fmt.Fprintf(os.Stderr, "    owner  %s: got %s want %s\n",
-						o.Title, o.OwnerJID, want)
+			mine := (me != "" && e.OwnerJID != "" && sameJID(e.OwnerJID, me)) ||
+				evidenceFromMe(store, c.ChatJID, e.ids())
+			if hit {
+				sl.Covered++
+			}
+			if mine {
+				sl.GoldMine++
+				if hit {
+					sl.MineHit++
 				}
+			}
+			if verbose && !hit {
+				tag := ""
+				if mine {
+					tag = " (mine)"
+				}
+				fmt.Fprintf(os.Stderr, "    MISS%s %s\n", tag, e.Title)
 			}
 		}
 		if verbose {
-			for i, e := range c.Expected {
-				if !taken[i] {
-					fmt.Fprintf(os.Stderr, "    MISS   %s\n", e.Title)
-				}
-			}
+			printThemes(res)
 		}
+		row.Slices = append(row.Slices, sl)
 	}
 	return row
 }
 
-// matchExpected finds the labelled task a proposal answers, or -1.
-//
-// Same evidence message is the strong signal. Titles are the fallback, because
-// two people writing the same task write it in two different ways.
-func matchExpected(want []expectedTask, taken []bool, got extract.Outcome) int {
-	// One message can carry two asks ("do markdown, and fix the RTL"), so
-	// among the labels sharing this evidence id, take the closest title.
-	best, bestScore := -1, -1.0
-	for i, e := range want {
-		if taken[i] {
-			continue
-		}
-		hit := false
-		for _, id := range e.ids() {
-			if id == got.EvidenceID {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			continue
-		}
-		if s := extract.TitleSimilarity(e.Title, got.Title); s > bestScore {
-			best, bestScore = i, s
+// evidenceFromMe says any of the labelled evidence messages was written by
+// the account owner, read straight from messages.is_from_me.
+func evidenceFromMe(store *db.Store, chatJID string, ids []string) bool {
+	for _, id := range ids {
+		var v int
+		store.DB.QueryRow(`SELECT COALESCE(is_from_me,0) FROM messages
+			WHERE id = ? AND chat_jid = ?`, id, chatJID).Scan(&v)
+		if v == 1 {
+			return true
 		}
 	}
-	if best >= 0 {
-		return best
-	}
+	return false
+}
 
-	// No evidence match. Then the titles alone have to carry it.
-	best, bestScore = -1, matchTitle
-	for i, e := range want {
-		if taken[i] {
+// printThemes shows every kept theme with its items, and every dropped item
+// with its reason.
+func printThemes(res extract.Result) {
+	order := []int64{}
+	byID := map[int64][]extract.Outcome{}
+	for _, o := range res.Outcomes {
+		if !o.Kept {
+			fmt.Fprintf(os.Stderr, "    drop [%s] %s / %s\n", o.Reason, o.Title, o.ItemText)
 			continue
 		}
-		if s := extract.TitleSimilarity(e.Title, got.Title); s >= bestScore {
-			best, bestScore = i, s
+		if _, ok := byID[o.ThemeID]; !ok {
+			order = append(order, o.ThemeID)
+		}
+		byID[o.ThemeID] = append(byID[o.ThemeID], o)
+	}
+	for _, id := range order {
+		os_ := byID[id]
+		fmt.Fprintf(os.Stderr, "    THEME [%s] %s (owner %s)\n", os_[0].Direction, os_[0].Title, os_[0].OwnerJID)
+		for _, o := range os_ {
+			fmt.Fprintf(os.Stderr, "      - %s  (#%s)\n", o.ItemText, o.EvidenceID)
 		}
 	}
-	return best
+}
+
+func ratio(a, b int) string {
+	if b == 0 {
+		return "  -  "
+	}
+	return fmt.Sprintf("%.2f", float64(a)/float64(b))
+}
+
+func printTable(rows []scoreRow) {
+	for _, r := range rows {
+		fmt.Printf("\nengine %s\n", r.Engine)
+		fmt.Printf("%-36s %6s %6s %6s %8s %7s %9s %11s\n",
+			"slice", "themes", "items", "gold", "covered", "recall", "gold_mine", "recall_mine")
+		var t sliceScore
+		for _, s := range r.Slices {
+			name := s.Name
+			if s.Failed > 0 {
+				name += " (FAILED)"
+			}
+			fmt.Printf("%-36s %6d %6d %6d %8d %7s %9d %11s\n", name, s.Themes, s.Items,
+				s.Gold, s.Covered, ratio(s.Covered, s.Gold), s.GoldMine, ratio(s.MineHit, s.GoldMine))
+			t.Themes += s.Themes
+			t.Items += s.Items
+			t.Gold += s.Gold
+			t.Covered += s.Covered
+			t.GoldMine += s.GoldMine
+			t.MineHit += s.MineHit
+			t.Chunks += s.Chunks
+		}
+		fmt.Printf("%-36s %6d %6d %6d %8d %7s %9d %11s\n", "TOTAL", t.Themes, t.Items,
+			t.Gold, t.Covered, ratio(t.Covered, t.Gold), t.GoldMine, ratio(t.MineHit, t.GoldMine))
+		fmt.Printf("\nchunks %d, p50 %d ms, unverifiable quotes %d\n", t.Chunks, r.p50(), r.Unverifiable)
+		keys := make([]string, 0, len(r.Reasons))
+		for k := range r.Reasons {
+			keys = append(keys, string(k))
+		}
+		sort.Strings(keys)
+		parts := []string{}
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s=%d", k, r.Reasons[extract.RejectReason(k)]))
+		}
+		fmt.Printf("dropped items by reason: %s\n", strings.Join(parts, ", "))
+		if r.FailedChunks > 0 {
+			fmt.Printf("note: %d chunk(s) failed — last error: %s\n", r.FailedChunks, r.LastError)
+		}
+	}
 }
 
 // quoteIsReal re-checks the evidence against the stored message, without going
@@ -458,62 +427,6 @@ func digits(jid string) string {
 		}
 	}
 	return b.String()
-}
-
-func printTable(rows []scoreRow) {
-	if len(rows) == 0 {
-		return
-	}
-	fmt.Println()
-	fmt.Printf("%-24s %6s %8s %6s %10s %7s %13s %11s %13s %8s  %s\n",
-		"engine", "chunks", "expected", "kept", "precision", "recall",
-		"owner_ok", "bad_quotes", "unverifiable", "p50_ms", "bar")
-	for _, r := range rows {
-		verdict := "FAIL"
-		switch {
-		case r.FailedChunks == r.Chunks && r.Chunks > 0:
-			// Not a bad model. No model.
-			verdict = "BROKEN"
-		case r.passes():
-			verdict = "pass"
-		}
-		// The owner share is printed with the number it is out of. An owner
-		// can only be scored where the message carried a mention or a reply,
-		// and "0.50" over two cases is not a measurement.
-		owner := fmt.Sprintf("%.2f (of %d)", r.ownerOK(), r.OwnerAsked)
-		fmt.Printf("%-24s %6d %8d %6d %10.2f %7.2f %13s %11d %13d %8d  %s\n",
-			r.Engine, r.Chunks, r.Expected, r.Kept, r.precision(), r.recall(),
-			owner, r.BadQuotes, r.Unverifiable, r.p50(), verdict)
-	}
-	fmt.Printf("\nbar: precision >= %.2f, recall >= %.2f, owner >= %.2f, unverifiable = 0, p50 <= %d ms\n",
-		barPrecision, barRecall, barOwner, barP50MS)
-	for _, r := range rows {
-		if r.Failed > 0 {
-			fmt.Printf("note: %s could not read %d case(s)\n", r.Engine, r.Failed)
-		}
-		if r.FailedChunks > 0 {
-			fmt.Printf("note: %s failed on %d of %d chunk(s) — last error: %s\n",
-				r.Engine, r.FailedChunks, r.Chunks, r.LastError)
-		}
-	}
-}
-
-// printConfidenceSweep shows what the same run scores if low-confidence
-// proposals are dropped. The engine keeps everything above MinConfidence; this
-// says whether raising that floor would buy precision worth the recall.
-func printConfidenceSweep(rows []scoreRow) {
-	if len(rows) == 0 {
-		return
-	}
-	fmt.Printf("\nIf low-confidence proposals were dropped:\n")
-	fmt.Printf("%-42s %6s %6s %10s %7s\n", "engine", "floor", "kept", "precision", "recall")
-	for _, r := range rows {
-		for _, min := range []float64{0.4, 0.6, 0.8, 1.0} {
-			a := r.atConfidence(min)
-			fmt.Printf("%-42s %6.1f %6d %10.2f %7.2f\n",
-				r.Engine, min, a.Kept, a.precision(), a.recall())
-		}
-	}
 }
 
 // ---------------------------------------------------------------- engines

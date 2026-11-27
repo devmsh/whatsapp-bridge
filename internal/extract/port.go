@@ -35,6 +35,10 @@ type Line struct {
 	// Text is what the model reads — the typed text, or the transcript, or
 	// the image description, merged the same way the MCP read tools do it.
 	Text string
+	// FromMe is messages.is_from_me: the account owner wrote this line. It is
+	// the one fact the "on me / asked by me" check is built on, so it comes
+	// from the database flag, never from a name match.
+	FromMe bool
 	// Mentions holds the JIDs the message @-mentioned, in phone form where a
 	// mapping exists. This is how an owner gets resolved without guessing.
 	Mentions  []string
@@ -56,9 +60,44 @@ type Chunk struct {
 	Rendered string
 }
 
-// ProposedTask is the model's answer. Every field is a claim to be checked:
-// the evidence must really appear in the named message, the owner is only a
-// hint until code resolves it, and the due date is a phrase, not a timestamp.
+// Directions. A theme is kept only when code can confirm one of these from
+// the evidence messages themselves. Work between other people is dropped.
+const (
+	// DirOnMe is work the account owner must do: they promised it, or someone
+	// asked them.
+	DirOnMe = "on_me"
+	// DirAskedByMe is work the account owner asked somebody else to do.
+	DirAskedByMe = "asked_by_me"
+)
+
+// ProposedTheme is the model's answer: one bigger piece of work, with a short
+// list of the items it groups. One theme becomes ONE task.
+//
+// Every field is a claim to be checked. ThemeID must be one of the open themes
+// the model was shown, Direction is only a hint (code works it out again from
+// the messages), and every item's evidence must be in the named message.
+type ProposedTheme struct {
+	// ThemeID is an open theme to add the items to, or 0 for a new theme.
+	ThemeID      int64          `json:"theme_id"`
+	Title        string         `json:"title"`
+	Direction    string         `json:"direction"`
+	OwnerText    string         `json:"owner_text"`
+	DueText      string         `json:"due_text"`
+	PriorityHint string         `json:"priority_hint"`
+	Confidence   float64        `json:"confidence"`
+	Items        []ProposedItem `json:"items"`
+}
+
+// ProposedItem is one grouped item of a theme, with the message that proves it.
+type ProposedItem struct {
+	Text       string `json:"text"`
+	EvidenceID string `json:"evidence_id"`
+	Evidence   string `json:"evidence"`
+}
+
+// ProposedTask is ONE claim to check: a single item, with the theme's owner,
+// timing and confidence copied in. Verify works on this shape, so the quote
+// rules are the same for an item as they were for a task.
 type ProposedTask struct {
 	Title        string  `json:"title"`
 	OwnerText    string  `json:"owner_text"`
@@ -67,6 +106,19 @@ type ProposedTask struct {
 	DueText      string  `json:"due_text"`
 	PriorityHint string  `json:"priority_hint"`
 	Confidence   float64 `json:"confidence"`
+}
+
+// OpenTheme is an open task the model may add items to, instead of making a
+// second theme about the same work.
+type OpenTheme struct {
+	ID    int64
+	Title string
+	Items []string
+	// ChatJID, Direction and AssigneeJID let code attach by title only to a
+	// theme of the same chat, the same direction and the same owner.
+	ChatJID     string
+	Direction   string
+	AssigneeJID string
 }
 
 // OpenTask is an existing task the model is asked to watch for completions of.
@@ -94,10 +146,13 @@ type ExtractInput struct {
 	OwnName  string
 	ChatName string
 	IsGroup  bool
+	// OpenThemes are the chat's open themes. The model may put new items
+	// under one of these ids. Code checks the id was really given.
+	OpenThemes []OpenTheme
 }
 
 type ExtractOutput struct {
-	Tasks []ProposedTask `json:"tasks"`
+	Themes []ProposedTheme `json:"themes"`
 }
 
 // JudgeItem is a proposal that survived every code check, put back to the
@@ -110,10 +165,15 @@ type ExtractOutput struct {
 // does not separate it either: at a floor of 1.0 precision only reaches 0.71
 // and recall falls to 0.27. Asking plainly, once, about a short list is the
 // remaining lever.
+//
+// Since themes, one item is one theme: its title, its grouped items, and the
+// direction code confirmed.
 type JudgeItem struct {
-	Title      string `json:"title"`
-	Evidence   string `json:"evidence"`
-	EvidenceID string `json:"evidence_id"`
+	Title      string   `json:"title"`
+	Evidence   string   `json:"evidence"`
+	EvidenceID string   `json:"evidence_id"`
+	Items      []string `json:"items"`
+	Direction  string   `json:"direction"`
 }
 
 type JudgeInput struct {

@@ -27,6 +27,8 @@ const (
 	RejectLowScore     RejectReason = "low_confidence" //
 	RejectTooShort     RejectReason = "too_short"      // too few words to name work
 	RejectNotWork      RejectReason = "not_work"       // the second opinion said no
+	RejectNotMine      RejectReason = "not_mine"       // not on me, not asked by me
+	RejectUnknownTheme RejectReason = "unknown_theme"  // theme_id was not one we gave; made new
 )
 
 // Verified is a proposal that survived checking, with the line it came from.

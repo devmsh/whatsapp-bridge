@@ -93,7 +93,7 @@ func TestOllamaRetriesBadJSONOnce(t *testing.T) {
 			io.WriteString(w, `{"message":{"role":"assistant","content":"not json"}}`)
 			return
 		}
-		io.WriteString(w, `{"message":{"role":"assistant","content":"{\"tasks\":[{\"title\":\"جهز العقد\",\"owner_text\":\"Sara\",\"evidence_id\":\"#M1\",\"evidence\":\"جهز العقد\",\"due_text\":\"\",\"priority_hint\":\"normal\",\"confidence\":0.9}]}"}}`)
+		io.WriteString(w, `{"message":{"role":"assistant","content":"{\"themes\":[{\"theme_id\":0,\"title\":\"العقد\",\"direction\":\"on_me\",\"owner_text\":\"Sara\",\"due_text\":\"\",\"priority_hint\":\"normal\",\"confidence\":0.9,\"items\":[{\"text\":\"جهز العقد\",\"evidence_id\":\"#M1\",\"evidence\":\"جهز العقد\"}]}]}"}}`)
 	}))
 	defer srv.Close()
 
@@ -105,8 +105,8 @@ func TestOllamaRetriesBadJSONOnce(t *testing.T) {
 	if atomic.LoadInt32(&calls) != 2 {
 		t.Errorf("expected exactly one retry, got %d calls", calls)
 	}
-	if len(out.Tasks) != 1 || out.Tasks[0].EvidenceID != "#M1" {
-		t.Fatalf("the retried answer should be used: %+v", out.Tasks)
+	if len(out.Themes) != 1 || len(out.Themes[0].Items) != 1 || out.Themes[0].Items[0].EvidenceID != "#M1" {
+		t.Fatalf("the retried answer should be used: %+v", out.Themes)
 	}
 }
 

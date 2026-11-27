@@ -48,7 +48,7 @@ func (c *Claude) Extract(ctx context.Context, in extract.ExtractInput) (extract.
 	var out extract.ExtractOutput
 	err := c.ask(ctx, "extract",
 		fmt.Sprintf(extractSystem, rosterBlock(in)),
-		"Conversation slice:\n\n"+in.Chunk.Rendered,
+		extractUser(in),
 		extractSchema, &out)
 	return out, err
 }

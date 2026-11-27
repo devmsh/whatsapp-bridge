@@ -114,6 +114,7 @@ func FetchLines(store *db.Store, chatJID string, since, until int64) ([]Line, er
 			Sender:    sender,
 			SenderJID: names.canonical(r.sender),
 			Text:      strings.TrimSpace(text),
+			FromMe:    r.fromMe,
 			Mentions:  mentions,
 			ReplyTo:   r.replyTo,
 			Forwarded: r.forwarded,
