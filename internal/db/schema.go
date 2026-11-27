@@ -424,6 +424,14 @@ CREATE TABLE IF NOT EXISTS chat_extraction_state (
     updated_at      INTEGER NOT NULL DEFAULT 0
 );
 
+-- client_chats: chats the user marked as a CLIENT chat. In such a chat, a
+-- client's request to the user's team becomes a task of kind team_client.
+-- In every other chat only work on the user or asked by the user counts.
+CREATE TABLE IF NOT EXISTS client_chats (
+    chat_jid TEXT    PRIMARY KEY,
+    added_at INTEGER NOT NULL DEFAULT 0
+);
+
 -- circle_digests: AI-written incremental digest for one circle (overdue /
 -- today / signal chats / awaiting reply, scoped to the circle's flattened
 -- chats). One row per circle, upserted on regenerate (not append-only, unlike

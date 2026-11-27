@@ -1,0 +1,45 @@
+package adapters
+
+import (
+	"strings"
+	"testing"
+
+	"whatsapp-bridge-v2/internal/extract"
+)
+
+// TestClientPromptOnlyInClientChat — the client block and the team_client
+// kind reach the model only for a client chat.
+func TestClientPromptOnlyInClientChat(t *testing.T) {
+	plain := extractSystemFor(extract.ExtractInput{ChatName: "Team", IsGroup: true})
+	client := extractSystemFor(extract.ExtractInput{ChatName: "Client", IsGroup: true, IsClientChat: true})
+	if strings.Contains(plain, "team_client") || !strings.Contains(plain, "ONLY TWO KINDS") {
+		t.Errorf("a normal chat must get the two-kinds prompt only")
+	}
+	if !strings.Contains(client, "THIS IS A CLIENT CHAT") || !strings.Contains(client, "team_client") {
+		t.Errorf("a client chat must get the client block")
+	}
+	if strings.Contains(plain, "%!") || strings.Contains(client, "%!") {
+		t.Errorf("bad format verbs in the prompt")
+	}
+
+	enum := func(s map[string]any) []string {
+		th := s["properties"].(map[string]any)["themes"].(map[string]any)
+		p := th["items"].(map[string]any)["properties"].(map[string]any)
+		return p["direction"].(map[string]any)["enum"].([]string)
+	}
+	if got := enum(extractSchemaFor(false)); len(got) != 2 {
+		t.Errorf("normal schema enum = %v", got)
+	}
+	if got := enum(extractSchemaFor(true)); len(got) != 3 || got[2] != "team_client" {
+		t.Errorf("client schema enum = %v", got)
+	}
+
+	j := themeJudgeSystem(extract.JudgeInput{Items: []extract.JudgeItem{{Direction: extract.DirOnMe}}})
+	jc := themeJudgeSystem(extract.JudgeInput{Items: []extract.JudgeItem{{Direction: extract.DirTeamClient}}})
+	if strings.Contains(j, "team_client") || !strings.Contains(jc, "team_client") {
+		t.Errorf("the judge note must come only with a team_client theme")
+	}
+	if strings.Contains(j, "%!") || strings.Contains(jc, "%!") {
+		t.Errorf("bad format verbs in the judge prompt")
+	}
+}

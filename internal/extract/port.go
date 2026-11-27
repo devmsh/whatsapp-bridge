@@ -61,13 +61,17 @@ type Chunk struct {
 }
 
 // Directions. A theme is kept only when code can confirm one of these from
-// the evidence messages themselves. Work between other people is dropped.
+// the evidence messages themselves. Work between other people is dropped,
+// except a client's request to the team in a client chat.
 const (
 	// DirOnMe is work the account owner must do: they promised it, or someone
 	// asked them.
 	DirOnMe = "on_me"
 	// DirAskedByMe is work the account owner asked somebody else to do.
 	DirAskedByMe = "asked_by_me"
+	// DirTeamClient is, in a chat marked as a client chat, a client's request
+	// to the account owner's team. It is never kept in any other chat.
+	DirTeamClient = "team_client"
 )
 
 // ProposedTheme is the model's answer: one bigger piece of work, with a short
@@ -146,6 +150,9 @@ type ExtractInput struct {
 	OwnName  string
 	ChatName string
 	IsGroup  bool
+	// IsClientChat says the chat is marked as a client chat. Only then may
+	// the model answer team_client.
+	IsClientChat bool
 	// OpenThemes are the chat's open themes. The model may put new items
 	// under one of these ids. Code checks the id was really given.
 	OpenThemes []OpenTheme

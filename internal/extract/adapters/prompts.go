@@ -5,6 +5,12 @@
 // checks the answer.
 package adapters
 
+import (
+	"fmt"
+
+	"whatsapp-bridge-v2/internal/extract"
+)
+
 // The prompts are shared by every adapter so that switching engines compares
 // models, not wording.
 //
@@ -40,16 +46,7 @@ person, the account owner. You report the few bigger THEMES of work in it
 that this person should be reminded about.
 
 %s
-ONLY TWO KINDS OF WORK COUNT
-- on_me: work the account owner must do. They promised it ("I'll send the
-  contract", "انا بجهزها"), or somebody asked them (in a one-to-one chat, a
-  request from the other person; in a group, a message that @-mentions them,
-  replies to them, or names them).
-- asked_by_me: work the account owner asked somebody else to do. The message
-  is written by the account owner and somebody else must act.
-Everything else is dropped: work between other people, general group work
-nobody gave to the owner, news, opinions, questions, small talk.
-
+%s
 WHAT A THEME IS
 One bigger piece of work, worth a reminder a WEEK from now. Group related asks
 under one theme: "the investor deck" with items "update the numbers", "add the
@@ -93,6 +90,44 @@ RULES
   normal, correct answer. Do not pad, and do not split one piece of work into
   several themes.`
 
+// kindsTwo is the kinds block for every chat that is not a client chat. Its
+// words are the ones measured on 2026-11-27; keep them as they are.
+const kindsTwo = `ONLY TWO KINDS OF WORK COUNT
+- on_me: work the account owner must do. They promised it ("I'll send the
+  contract", "انا بجهزها"), or somebody asked them (in a one-to-one chat, a
+  request from the other person; in a group, a message that @-mentions them,
+  replies to them, or names them).
+- asked_by_me: work the account owner asked somebody else to do. The message
+  is written by the account owner and somebody else must act.
+Everything else is dropped: work between other people, general group work
+nobody gave to the owner, news, opinions, questions, small talk.
+`
+
+// kindsClient is the kinds block for a chat the user marked as a client
+// chat. Here the clients ask the account owner's team for work, and that
+// work is a third kind. Added on 2026-11-27: the "Sarde Support" client chat
+// gave 0 themes with only two kinds.
+const kindsClient = `THIS IS A CLIENT CHAT
+The account owner marked this chat as a chat with a client. The clients
+write here to ask the account owner's TEAM for work.
+
+THREE KINDS OF WORK COUNT
+- on_me: work the account owner must do. They promised it ("I'll send the
+  contract", "انا بجهزها"), or somebody asked them (a message that
+  @-mentions them, replies to them, or names them). A client who asks the
+  account owner by name is on_me, not team_client.
+- asked_by_me: work the account owner asked somebody else to do. The message
+  is written by the account owner and somebody else must act.
+- team_client: a client's request to the account owner's team: a new
+  request, a defect report ("the report comes out empty"), or a change ("the
+  map needs changing"). The message is written by a client, not by the
+  account owner and not by a team member. For team_client, owner_text is the
+  team member the client named or answered, or "unknown".
+Use direction "team_client" for the third kind.
+Everything else is dropped: talk between team members, news, opinions,
+thanks, small talk, a question that asks for no work.
+`
+
 // The judge is deliberately a different question from the extractor's. The
 // extractor is asked "what work is here", which rewards finding things. The
 // judge is asked "is this worth a reminder in a week", which rewards saying
@@ -101,7 +136,7 @@ const judgeSystem = `You are checking a short list of work THEMES somebody
 pulled out of a WhatsApp conversation for the account owner. Each theme is
 either on the account owner (on_me) or asked by them of somebody else
 (asked_by_me), and has a few grouped items.
-
+%s
 For each theme, answer one question: is this worth a reminder IN A WEEK, for
 the account owner?
 
@@ -122,6 +157,12 @@ Answer NO when it is:
 If it is done and gone within the day, the answer is NO.
 
 Return one verdict per theme, with its index. Give a short reason for every NO.`
+
+// judgeClientNote is added to the judge only when a theme is team_client.
+const judgeClientNote = `A theme marked team_client comes from a client chat: a client asks the
+account owner's team for work (a request, a defect, a change). Judge it the
+same way: is it real work the team will still owe a week from now?
+`
 
 // A softer version of the judge was tried and measured on tasks: it added
 // "size is not the test", to stop the judge dropping small real tasks. It let
@@ -144,46 +185,54 @@ FOR EACH COMPLETION
 Return an empty list when nothing was finished. Never report a completion for
 a task that is not in the list.`
 
-// extractSchema and completionSchema are JSON Schema documents. Ollama
+// extractSchemaFor and completionSchema are JSON Schema documents. Ollama
 // enforces them; the Claude sidecar is told to obey them. Every field is
 // required — an optional field is one a model will quietly drop.
-var extractSchema = map[string]any{
-	"type": "object",
-	"properties": map[string]any{
-		"themes": map[string]any{
-			"type":     "array",
-			"maxItems": 3,
-			"items": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"theme_id":      map[string]any{"type": "integer"},
-					"title":         map[string]any{"type": "string"},
-					"direction":     map[string]any{"type": "string", "enum": []string{"on_me", "asked_by_me"}},
-					"owner_text":    map[string]any{"type": "string"},
-					"due_text":      map[string]any{"type": "string"},
-					"priority_hint": map[string]any{"type": "string"},
-					"confidence":    map[string]any{"type": "number"},
-					"items": map[string]any{
-						"type": "array",
+//
+// In a client chat the extract direction may also be team_client.
+func extractSchemaFor(client bool) map[string]any {
+	dirs := []string{"on_me", "asked_by_me"}
+	if client {
+		dirs = append(dirs, "team_client")
+	}
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"themes": map[string]any{
+				"type":     "array",
+				"maxItems": 3,
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"theme_id":      map[string]any{"type": "integer"},
+						"title":         map[string]any{"type": "string"},
+						"direction":     map[string]any{"type": "string", "enum": dirs},
+						"owner_text":    map[string]any{"type": "string"},
+						"due_text":      map[string]any{"type": "string"},
+						"priority_hint": map[string]any{"type": "string"},
+						"confidence":    map[string]any{"type": "number"},
 						"items": map[string]any{
-							"type": "object",
-							"properties": map[string]any{
-								"text":        map[string]any{"type": "string"},
-								"evidence_id": map[string]any{"type": "string"},
-								"evidence":    map[string]any{"type": "string"},
+							"type": "array",
+							"items": map[string]any{
+								"type": "object",
+								"properties": map[string]any{
+									"text":        map[string]any{"type": "string"},
+									"evidence_id": map[string]any{"type": "string"},
+									"evidence":    map[string]any{"type": "string"},
+								},
+								"required": []string{"text", "evidence_id", "evidence"},
 							},
-							"required": []string{"text", "evidence_id", "evidence"},
 						},
 					},
-				},
-				"required": []string{
-					"theme_id", "title", "direction", "owner_text",
-					"due_text", "priority_hint", "confidence", "items",
+					"required": []string{
+						"theme_id", "title", "direction", "owner_text",
+						"due_text", "priority_hint", "confidence", "items",
+					},
 				},
 			},
 		},
-	},
-	"required": []string{"themes"},
+		"required": []string{"themes"},
+	}
 }
 
 var judgeSchema = map[string]any{
@@ -223,4 +272,27 @@ var completionSchema = map[string]any{
 		},
 	},
 	"required": []string{"completions"},
+}
+
+// extractSystemFor is the extract system prompt for one call. A client chat
+// gets the client block; every other chat gets the measured two-kinds block.
+func extractSystemFor(in extract.ExtractInput) string {
+	kinds := kindsTwo
+	if in.IsClientChat {
+		kinds = kindsClient
+	}
+	return fmt.Sprintf(extractSystem, rosterBlock(in), kinds)
+}
+
+// themeJudgeSystem is the judge prompt. The team_client note is added only
+// when a theme needs it.
+func themeJudgeSystem(in extract.JudgeInput) string {
+	note := ""
+	for _, it := range in.Items {
+		if it.Direction == extract.DirTeamClient {
+			note = "\n" + judgeClientNote
+			break
+		}
+	}
+	return fmt.Sprintf(judgeSystem, note)
 }
