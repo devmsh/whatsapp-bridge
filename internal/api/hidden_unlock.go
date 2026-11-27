@@ -152,6 +152,16 @@ func (s *Server) isUnlocked(r *http.Request) bool {
 // The chat-scoped path is what lets a "click mention → fingerprint" flow open
 // one hidden chat without flipping the whole UI.
 func (s *Server) guardChatAccess(w http.ResponseWriter, r *http.Request, chatJID string) bool {
+	if s.canAccessChat(r, chatJID) {
+		return true
+	}
+	jsonError(w, 403, "chat is locked")
+	return false
+}
+
+// canAccessChat is the rule of guardChatAccess without writing a response.
+// Use it when a request may be allowed by any one of several chats.
+func (s *Server) canAccessChat(r *http.Request, chatJID string) bool {
 	if chatJID == "" {
 		return true // upstream returns 400; nothing to guard
 	}
@@ -170,24 +180,15 @@ func (s *Server) guardChatAccess(w http.ResponseWriter, r *http.Request, chatJID
 	if !isHidden {
 		// Normal chat. Locked mode allows; unlocked (global) mode forbids
 		// (symmetric private-mode rule, same as the chat list).
-		if s.isUnlocked(r) {
-			jsonError(w, 403, "chat is locked")
-			return false
-		}
-		return true
+		return !s.isUnlocked(r)
 	}
 
 	// Hidden chat. Allowed when EITHER global unlocked OR a per-chat token
 	// covers this JID (or its twin).
 	if s.hiddenUnlocker == nil {
-		jsonError(w, 403, "chat is locked")
 		return false
 	}
-	if s.hiddenUnlocker.ValidForChat(requestUnlockToken(r), chatJID, twin) {
-		return true
-	}
-	jsonError(w, 403, "chat is locked")
-	return false
+	return s.hiddenUnlocker.ValidForChat(requestUnlockToken(r), chatJID, twin)
 }
 
 // constantTimeEq is a constant-time byte-compare for short strings (PIN hash).

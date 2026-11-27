@@ -32,16 +32,24 @@ func TestSharedMediaFile(t *testing.T) {
 		t.Fatalf("no match must be an empty slice, got %#v", got)
 	}
 
-	// Hidden guard: whichever chat is hidden must be returned.
+	// The media guard gets every chat that uses the file.
+	if got := st.ChatJIDsForMediaPath(file); len(got) != 2 {
+		t.Errorf("owners = %v, want both chats", got)
+	}
+	if got := st.ChatJIDsForMediaPath("nope"); got == nil || len(got) != 0 {
+		t.Errorf("no owner must be an empty slice, got %#v", got)
+	}
+
+	// Reuse only counts files that a normal (not hidden) chat uses.
+	st.HideChat(a)
+	if got := st.MediaCopiesBySHA256("aa"); len(got) != 1 {
+		t.Errorf("b is normal, file must still be reusable: %+v", got)
+	}
 	st.HideChat(b)
-	if got := st.ChatJIDForMediaPath(file); got != b {
-		t.Errorf("owner = %s, want hidden %s", got, b)
+	if got := st.MediaCopiesBySHA256("aa"); len(got) != 0 {
+		t.Errorf("all owners hidden, must not reuse: %+v", got)
 	}
 	st.UnhideChat(b)
-	st.HideChat(a)
-	if got := st.ChatJIDForMediaPath(file); got != a {
-		t.Errorf("owner = %s, want hidden %s", got, a)
-	}
 
 	if _, err := st.PurgeChatsContent([]string{a}); err != nil {
 		t.Fatal(err)

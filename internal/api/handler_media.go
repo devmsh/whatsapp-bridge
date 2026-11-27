@@ -10,8 +10,9 @@ import (
 //
 // Hidden-chats privacy is enforced here too: the URL alone identifies a file,
 // but every file we serve was downloaded by a specific message — so we look
-// up the owning chat JID via the messages table and run it through
-// guardChatAccess. Without this check, anyone with a media URL could fetch a
+// up the chats that use it via the messages table and check access to them.
+// One file can be shared by messages in many chats; we serve it when the
+// caller may open ANY of those chats. Without this check, anyone with a media URL could fetch a
 // file from a locked DM without unlocking it. Files not referenced by any
 // message (e.g. a stale upload) are denied to be safe.
 func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
@@ -34,15 +35,23 @@ func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The messages table stores media_path with a "store/" prefix (the bridge's
-	// data dir). Reconstruct that form and look up the owning chat.
+	// data dir). Reconstruct that form and look up the chats that use it.
 	storedPath := "store/" + clean
-	owner := s.store.ChatJIDForMediaPath(storedPath)
-	if owner == "" {
+	owners := s.store.ChatJIDsForMediaPath(storedPath)
+	if len(owners) == 0 {
 		// No message references this file — refuse rather than leak orphans.
 		jsonError(w, 404, "not found")
 		return
 	}
-	if !s.guardChatAccess(w, r, owner) {
+	allowed := false
+	for _, jid := range owners {
+		if s.canAccessChat(r, jid) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		jsonError(w, 403, "chat is locked")
 		return
 	}
 

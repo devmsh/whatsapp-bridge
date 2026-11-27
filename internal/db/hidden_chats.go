@@ -42,21 +42,27 @@ func (s *Store) HiddenChatJIDs() map[string]bool {
 	return out
 }
 
-// ChatJIDForMediaPath returns the chat JID that owns a stored media file, or
-// "" if no message references that path. The media handler uses this to gate
-// downloads through the hidden-chats guard — without it, anyone with the URL
-// could fetch a file from a locked DM.
-//
-// Many messages (in many chats) can share one file. If any of them is in a
-// hidden chat, we return that hidden chat, so the guard still denies the file
-// when the caller is not unlocked.
-func (s *Store) ChatJIDForMediaPath(mediaPath string) string {
-	var jid string
-	s.DB.QueryRow(`SELECT m.chat_jid FROM messages m
-		LEFT JOIN hidden_chats h ON h.chat_jid = m.chat_jid
-		WHERE m.media_path = ?
-		ORDER BY (h.chat_jid IS NOT NULL) DESC LIMIT 1`, mediaPath).Scan(&jid)
-	return jid
+// ChatJIDsForMediaPath returns every chat JID that has a message using a
+// stored file (as its media file or its thumbnail), or an empty slice if no
+// message uses it. Many messages in many chats can share one file. The media
+// handler serves the file when the caller may open ANY of these chats, so a
+// file from a locked DM is still denied but a shared file stays visible in
+// the normal chat.
+func (s *Store) ChatJIDsForMediaPath(path string) []string {
+	out := []string{}
+	rows, err := s.DB.Query(`SELECT DISTINCT chat_jid FROM messages
+		WHERE media_path = ? OR thumbnail_path = ?`, path, path)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var jid string
+		if rows.Scan(&jid) == nil && jid != "" {
+			out = append(out, jid)
+		}
+	}
+	return out
 }
 
 // HiddenChatJIDsList returns the same as a slice (handy for SQL IN clauses or

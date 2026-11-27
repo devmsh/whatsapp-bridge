@@ -18,6 +18,11 @@ type MediaCopy struct {
 // MediaCopiesBySHA256 returns the saved files of messages that have the same
 // media hash, oldest message first. The caller checks which file still exists
 // on disk. It returns an empty slice (never nil) when there is no match.
+//
+// Only messages in chats that are NOT hidden count. A hidden chat's files can
+// be deleted by a purge at any time; if a new message pointed to such a file,
+// a purge running at the same moment could delete it under the new message.
+// A file that a normal chat also uses is never deleted by a purge.
 func (s *Store) MediaCopiesBySHA256(sha string) []MediaCopy {
 	out := []MediaCopy{}
 	if sha == "" {
@@ -25,6 +30,7 @@ func (s *Store) MediaCopiesBySHA256(sha string) []MediaCopy {
 	}
 	rows, err := s.DB.Query(`SELECT media_path, MAX(thumbnail_path) FROM messages
 		WHERE media_sha256 = ? AND media_path != ''
+		  AND chat_jid NOT IN (SELECT chat_jid FROM hidden_chats)
 		GROUP BY media_path ORDER BY MIN(timestamp) LIMIT 5`, sha)
 	if err != nil {
 		return out
