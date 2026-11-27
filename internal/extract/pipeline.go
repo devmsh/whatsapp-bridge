@@ -206,6 +206,35 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 	}
 	dryID := int64(0)
 
+	// checkDone asks the model which open tasks the chunk finishes. It runs
+	// only when there is something open, after the cheap rule had its turn.
+	checkDone := func(chunk Chunk) {
+		if len(open) == 0 {
+			return
+		}
+		started := time.Now()
+		cOut, err := d.Extractor.CheckCompletion(ctx, CompletionInput{Chunk: chunk, Open: open})
+		if err != nil {
+			return
+		}
+		kept := 0
+		for _, c := range cOut.Completions {
+			if !verifyCompletion(chunk, c, open) {
+				continue
+			}
+			kept++
+			res.Completions++
+			if !d.DryRun {
+				completeTask(d.Store, c, spec.ChatJID)
+			}
+			closeTheme(c.TaskID)
+		}
+		if !d.DryRun {
+			RecordCall(d.Store, meta, "completion", chunk, time.Since(started),
+				len(cOut.Completions), kept, len(cOut.Completions)-kept)
+		}
+	}
+
 	for _, chunk := range chunks {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -222,6 +251,11 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		}
 
 		if Skippable(chunk, origins) {
+			// Nothing here is new work. But a sent file or a done word can
+			// still finish an open task, so the completion check runs.
+			if mayClose(chunk) {
+				checkDone(chunk)
+			}
 			res.Skipped++
 			say("chunk %d skipped — nothing in it could be work", chunk.Index)
 			continue
@@ -565,30 +599,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		}
 		say("chunk %d: %d theme(s) proposed, %d kept", chunk.Index, len(out.Themes), verified)
 
-		// Ask about completions only when there is something open to complete
-		// and the cheap rule did not already settle it.
-		if len(open) > 0 {
-			started := time.Now()
-			cOut, err := d.Extractor.CheckCompletion(ctx, CompletionInput{Chunk: chunk, Open: open})
-			if err == nil {
-				kept := 0
-				for _, c := range cOut.Completions {
-					if !verifyCompletion(chunk, c, open) {
-						continue
-					}
-					kept++
-					res.Completions++
-					if !d.DryRun {
-						completeTask(d.Store, c, spec.ChatJID)
-					}
-					closeTheme(c.TaskID)
-				}
-				if !d.DryRun {
-					RecordCall(d.Store, meta, "completion", chunk, time.Since(started),
-						len(cOut.Completions), kept, len(cOut.Completions)-kept)
-				}
-			}
-		}
+		checkDone(chunk)
 
 		// The watermark moves per chunk, not per run. A failure later costs
 		// only the chunks after this one.
@@ -681,8 +692,26 @@ func contactName(store *db.Store, jid string) string {
 //     DM. Only the owner's own DM: a circle can hold hundreds of contacts,
 //     and each of them seeing every task would be noise and cost;
 //   - every chat it already has a message in (an update or a forward), so
-//     work that moved to another chat can be closed there too.
+//     work that moved to another chat can be closed there too;
+//   - for a task in no circle, every group where both I and the task's
+//     other person are members. The other person is the DM peer for a task
+//     made in a DM, else the creator of work on me, or the assignee of work
+//     I asked for. Work agreed in a DM is often delivered in a group. A task
+//     in a circle already has its circle's groups; adding every shared group
+//     to it too would add 2,000 task-group pairs (measured) and noise.
 func openTasks(store *db.Store, chatJID string) []OpenTask {
+	// My two id forms, as bare digits, the way group_participants keeps them.
+	me := LoadSelf(store)
+	myPhone := partyDigits(me.JID)
+	myLID := myPhone
+	for d := range me.digits {
+		if d != myPhone && d != "" {
+			myLID = d
+		}
+	}
+	if myPhone == "" {
+		myPhone, myLID = "-", "-" // no own id known: the group rule matches nothing
+	}
 	rows, err := store.DB.Query(`
 		SELECT DISTINCT t.id, t.title, COALESCE(c.name, ''),
 		       COALESCE(t.origin_chat_jid,''), COALESCE(t.origin_message_id,'')
@@ -696,9 +725,16 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 		       OR (t.assignee_jid = ?1
 		           AND tc.circle_id IN (SELECT circle_id FROM circle_members
 		                                 WHERE member_type = 'contact' AND member_ref = ?1))
-		       OR t.id IN (SELECT task_id FROM task_messages WHERE chat_jid = ?1))
+		       OR t.id IN (SELECT task_id FROM task_messages WHERE chat_jid = ?1)
+		       OR (?1 LIKE '%@g.us'
+		           AND NOT EXISTS (SELECT 1 FROM task_circles WHERE task_id = t.id)
+		           AND EXISTS (SELECT 1 FROM group_participants WHERE group_jid = ?1
+		                        AND (phone IN (?2, ?3) OR lid IN (?2, ?3)))
+		           AND EXISTS (SELECT 1 FROM group_participants gp WHERE gp.group_jid = ?1
+		                        AND `+peerDigits+` NOT IN ('', ?2, ?3)
+		                        AND `+peerDigits+` IN (gp.phone, gp.lid))))
 		ORDER BY t.updated_at DESC
-		LIMIT 60`, chatJID)
+		LIMIT 60`, chatJID, myPhone, myLID)
 	if err != nil {
 		return nil
 	}
@@ -716,6 +752,20 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 	}
 	return out
 }
+
+// digitsSQL is the part of a JID before "@", in SQL.
+func digitsSQL(col string) string {
+	return "substr(" + col + ", 1, instr(" + col + " || '@', '@') - 1)"
+}
+
+// peerDigits is the task's other person, as bare digits (see openTasks).
+// ?2 and ?3 are my phone and LID digits.
+var peerDigits = `(CASE
+	WHEN t.origin_chat_jid LIKE '%@s.whatsapp.net' OR t.origin_chat_jid LIKE '%@lid'
+	     THEN ` + digitsSQL("t.origin_chat_jid") + `
+	WHEN ` + digitsSQL("t.assignee_jid") + ` IN (?2, ?3) THEN ` + digitsSQL("t.creator_jid") + `
+	WHEN ` + digitsSQL("t.creator_jid") + ` IN (?2, ?3) THEN ` + digitsSQL("t.assignee_jid") + `
+	ELSE '' END)`
 
 // taskMessageIDs are a task's linked messages in one chat.
 func taskMessageIDs(store *db.Store, taskID int64, chatJID string) []string {

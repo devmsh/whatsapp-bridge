@@ -28,6 +28,10 @@ type fakeModel struct {
 	// rejectTitles are the titles the second opinion says are not worth it.
 	rejectTitles map[string]bool
 	judged       int
+	// checked are the inputs of every completion call; complete, when set,
+	// answers them instead of completions.
+	checked  []extract.CompletionInput
+	complete func(in extract.CompletionInput) []extract.ProposedCompletion
 }
 
 func (f *fakeModel) Name() string { return "fake:test" }
@@ -55,7 +59,11 @@ func (f *fakeModel) Judge(_ context.Context, in extract.JudgeInput) (extract.Jud
 	return out, nil
 }
 
-func (f *fakeModel) CheckCompletion(_ context.Context, _ extract.CompletionInput) (extract.CompletionOutput, error) {
+func (f *fakeModel) CheckCompletion(_ context.Context, in extract.CompletionInput) (extract.CompletionOutput, error) {
+	f.checked = append(f.checked, in)
+	if f.complete != nil {
+		return extract.CompletionOutput{Completions: f.complete(in)}, nil
+	}
 	return extract.CompletionOutput{Completions: f.completions}, nil
 }
 

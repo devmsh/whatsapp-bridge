@@ -83,7 +83,11 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 		return res, fmt.Errorf("fetch: %w", err)
 	}
 	// Only the lines that could close a task: replies to a task's messages,
-	// and lines with a done word.
+	// lines with a done word, and sent files or links. A sent file has no
+	// done word, so the line just after it from the same person goes too:
+	// it often says what the file is ("اعطيها مراجعة"). The task's own
+	// messages go too, so the model can match a file to what was asked;
+	// they come before the task's start, so they never close it.
 	taskMsg := map[string]bool{}
 	for _, t := range open {
 		taskMsg[t.OriginMessageID] = true
@@ -92,8 +96,11 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 		}
 	}
 	var picked []Line
-	for _, l := range lines {
-		if (l.ReplyTo != "" && taskMsg[l.ReplyTo]) || mayReportDone(l) {
+	for i, l := range lines {
+		after := i > 0 && mayDeliver(lines[i-1]) && lines[i-1].SenderJID == l.SenderJID &&
+			l.TS-lines[i-1].TS <= 120
+		if (l.ReplyTo != "" && taskMsg[l.ReplyTo]) || taskMsg[l.MessageID] ||
+			mayReportDone(l) || mayDeliver(l) || after {
 			picked = append(picked, l)
 		}
 	}
@@ -187,6 +194,31 @@ func mayReportDone(l Line) bool {
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+// mayDeliver says a line sends something: a document, or a link. Sending
+// the file a task is about is often the only sign the work is done; nobody
+// writes "تم". The model decides if the file is the task's work.
+func mayDeliver(l Line) bool {
+	if l.Context {
+		return false
+	}
+	if l.MediaType == "document" {
+		return true
+	}
+	t := strings.ToLower(l.Text)
+	return strings.Contains(t, "http://") || strings.Contains(t, "https://")
+}
+
+// mayClose says a chunk holds a line that could finish a task: a done word
+// or a sent file or link.
+func mayClose(c Chunk) bool {
+	for _, l := range c.Lines {
+		if !l.Context && (mayReportDone(l) || mayDeliver(l)) {
+			return true
 		}
 	}
 	return false
