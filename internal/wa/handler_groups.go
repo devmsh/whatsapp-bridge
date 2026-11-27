@@ -81,7 +81,7 @@ func handleGroupInfo(c *Client, evt *events.GroupInfo) {
 	if len(evt.Join) > 0 {
 		jids := make([]string, 0, len(evt.Join))
 		for _, j := range evt.Join {
-			c.Store.StoreGroupParticipant(&db.GroupParticipant{
+			c.storeGroupParticipant(&db.GroupParticipant{
 				GroupJID:  jid,
 				JID:       j.String(),
 				Phone:     j.User,
@@ -129,7 +129,7 @@ func handleGroupInfo(c *Client, evt *events.GroupInfo) {
 	if len(evt.Promote) > 0 {
 		jids := make([]string, 0, len(evt.Promote))
 		for _, p := range evt.Promote {
-			c.Store.StoreGroupParticipant(&db.GroupParticipant{
+			c.storeGroupParticipant(&db.GroupParticipant{
 				GroupJID:  jid,
 				JID:       p.String(),
 				Phone:     p.User,
@@ -149,7 +149,7 @@ func handleGroupInfo(c *Client, evt *events.GroupInfo) {
 	if len(evt.Demote) > 0 {
 		jids := make([]string, 0, len(evt.Demote))
 		for _, d := range evt.Demote {
-			c.Store.StoreGroupParticipant(&db.GroupParticipant{
+			c.storeGroupParticipant(&db.GroupParticipant{
 				GroupJID:  jid,
 				JID:       d.String(),
 				Phone:     d.User,
@@ -180,7 +180,7 @@ func handleJoinedGroup(c *Client, evt *events.JoinedGroup) {
 	}
 
 	for _, p := range gi.Participants {
-		c.Store.StoreGroupParticipant(&db.GroupParticipant{
+		c.storeGroupParticipant(&db.GroupParticipant{
 			GroupJID:     gi.JID.String(),
 			JID:          p.JID.String(),
 			Phone:        p.PhoneNumber.User,

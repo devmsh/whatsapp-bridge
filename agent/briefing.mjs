@@ -13,6 +13,7 @@
 // stdout (last line): { ok, summary, signal_summaries: { <chat_jid>: "..." } }
 
 import { query } from '@anthropic-ai/claude-agent-sdk'
+import { claudeOptions } from './claude-bin.mjs'
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -53,7 +54,7 @@ let isError = false
 try {
   const response = query({
     prompt,
-    options: { systemPrompt, maxTurns: 1, allowedTools: [] },
+    options: { ...claudeOptions, systemPrompt, maxTurns: 1, allowedTools: [] },
   })
   for await (const msg of response) {
     if (msg.type === 'assistant') {

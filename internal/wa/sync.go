@@ -102,7 +102,7 @@ func SyncGroups(c *Client) error {
 		}
 
 		for _, p := range gi.Participants {
-			c.Store.StoreGroupParticipant(&db.GroupParticipant{
+			c.storeGroupParticipant(&db.GroupParticipant{
 				GroupJID:     gi.JID.String(),
 				JID:          p.JID.String(),
 				Phone:        p.PhoneNumber.User,

@@ -11,6 +11,7 @@
 //   stdout (last line): {"ok":true,"description":"..."}
 
 import { query } from '@anthropic-ai/claude-agent-sdk'
+import { claudeOptions } from './claude-bin.mjs'
 
 const kind = process.argv[2] || 'group'
 
@@ -48,7 +49,7 @@ let isError = false
 try {
   const response = query({
     prompt,
-    options: { systemPrompt, maxTurns: 1, allowedTools: [] },
+    options: { ...claudeOptions, systemPrompt, maxTurns: 1, allowedTools: [] },
   })
   for await (const msg of response) {
     if (msg.type === 'assistant') {

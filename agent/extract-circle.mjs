@@ -13,6 +13,7 @@
 // Progress -> stderr. Final line on stdout is a JSON summary.
 
 import { query, tagSession, renameSession } from '@anthropic-ai/claude-agent-sdk'
+import { claudeOptions } from './claude-bin.mjs'
 
 const circleId = process.argv[2]
 const circleName = process.argv[3] || ''
@@ -62,6 +63,7 @@ const prompt = `Extract the tasks for circle_id ${circleId}${
 const response = query({
   prompt,
   options: {
+    ...claudeOptions,
     systemPrompt,
     mcpServers: {
       whatsapp: { type: 'stdio', command: mcpBin, args: [], env: { WA_DB_PATH: dbPath, WA_API_URL: apiURL } },

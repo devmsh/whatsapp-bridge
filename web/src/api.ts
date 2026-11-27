@@ -46,6 +46,19 @@ export interface SyncStatus {
   counts: { messages: number; chats: number; contacts: number }
 }
 
+// AIEngine is which engine does the AI work (tasks, meetings) and the model
+// each engine uses. ready is false when the engine cannot answer now.
+export interface AIEngine {
+  engine: string
+  model: string
+  engines: string[]
+  ollama_model: string
+  claude_model: string
+  claude_models: string[]
+  ready: boolean
+  ready_error?: string
+}
+
 // HiddenStorage is the "don't save hidden chats" switch. purged is only set
 // right after the switch was turned on.
 export interface HiddenStorage {
@@ -992,6 +1005,16 @@ export const api = {
     return res.json()
   },
   setMediaSettings: (p: MediaPolicy) => putJSON<MediaPolicy>('/api/v2/settings/media', p),
+  aiEngine: async (): Promise<AIEngine> => {
+    const res = await fetch('/api/v2/extractions/engine')
+    return res.json()
+  },
+  setAIEngine: (engine: string, model?: string) =>
+    putJSON<AIEngine>('/api/v2/extractions/engine', { engine, model }),
+  ollamaModels: async (): Promise<{ models: string[]; error?: string }> => {
+    const res = await fetch('/api/v2/extractions/models')
+    return res.json()
+  },
   hiddenStorage: async (): Promise<HiddenStorage> => {
     const res = await fetch('/api/v2/settings/hidden-storage')
     return res.json()
