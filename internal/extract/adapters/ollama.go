@@ -46,11 +46,11 @@ func NewOllama(baseURL, model string) *Ollama {
 func (o *Ollama) Name() string { return "ollama:" + o.model }
 
 func (o *Ollama) Extract(ctx context.Context, in extract.ExtractInput) (extract.ExtractOutput, error) {
-	system := fmt.Sprintf(extractSystem, rosterBlock(in))
+	system := extractSystemFor(in)
 	user := extractUser(in)
 
 	var out extract.ExtractOutput
-	if err := o.chat(ctx, "extract", system, user, extractSchema, &out); err != nil {
+	if err := o.chat(ctx, "extract", system, user, extractSchemaFor(in.IsClientChat), &out); err != nil {
 		return extract.ExtractOutput{}, err
 	}
 	return out, nil
@@ -61,7 +61,7 @@ func (o *Ollama) Judge(ctx context.Context, in extract.JudgeInput) (extract.Judg
 		return extract.JudgeOutput{}, nil
 	}
 	var out extract.JudgeOutput
-	if err := o.chat(ctx, "judge", judgeSystem, judgeUser(in), judgeSchema, &out); err != nil {
+	if err := o.chat(ctx, "judge", themeJudgeSystem(in), judgeUser(in), judgeSchema, &out); err != nil {
 		return extract.JudgeOutput{}, err
 	}
 	return out, nil

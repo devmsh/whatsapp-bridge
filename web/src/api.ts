@@ -1704,6 +1704,19 @@ export const api = {
       if (!r.ok) throw new Error('Failed to set disappearing timer')
       return r.json() as Promise<{ success: boolean }>
     }),
+  // clientChat reads the "client chat" mark. In a client chat the task
+  // extractor also keeps a client's request to the team.
+  clientChat: (jid: string) =>
+    fetch(`/api/v2/chats/${encodeURIComponent(jid)}/client`).then(async (r) => {
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error((data as { error?: string }).error || `${r.status}`)
+      return data as { jid: string; client: boolean }
+    }),
+  // setClientChat marks or unmarks a chat as a client chat.
+  setClientChat: (jid: string, client: boolean) =>
+    putJSON<{ jid: string; client: boolean }>(`/api/v2/chats/${encodeURIComponent(jid)}/client`, {
+      client,
+    }),
   // sendContact ships one of the user's contacts as a WA ContactMessage
   // (vCard share). Bridge looks up the contact in its local DB to build the
   // vCard body — caller only passes the contact's JID, no name plumbing.

@@ -47,9 +47,9 @@ func (c *Claude) Name() string {
 func (c *Claude) Extract(ctx context.Context, in extract.ExtractInput) (extract.ExtractOutput, error) {
 	var out extract.ExtractOutput
 	err := c.ask(ctx, "extract",
-		fmt.Sprintf(extractSystem, rosterBlock(in)),
+		extractSystemFor(in),
 		extractUser(in),
-		extractSchema, &out)
+		extractSchemaFor(in.IsClientChat), &out)
 	return out, err
 }
 
@@ -58,7 +58,7 @@ func (c *Claude) Judge(ctx context.Context, in extract.JudgeInput) (extract.Judg
 		return extract.JudgeOutput{}, nil
 	}
 	var out extract.JudgeOutput
-	err := c.ask(ctx, "judge", judgeSystem, judgeUser(in), judgeSchema, &out)
+	err := c.ask(ctx, "judge", themeJudgeSystem(in), judgeUser(in), judgeSchema, &out)
 	return out, err
 }
 

@@ -9,10 +9,12 @@ import (
 
 // Who the work is for, checked in code.
 //
-// The user wants only two kinds of work: work ON ME (I promised it, or someone
-// asked me) and work ASKED BY ME (I asked someone else). The model is asked for
-// a direction too, but it is only a hint. The answer here comes from facts in
-// the data: messages.is_from_me, the mentions, and the reply target.
+// The user wants two kinds of work everywhere: work ON ME (I promised it, or
+// someone asked me) and work ASKED BY ME (I asked someone else). In a chat
+// marked as a client chat there is a third kind, TEAM_CLIENT: a client's
+// request to my team. The model is asked for a direction too, but it is only
+// a hint. The answer here comes from facts in the data: messages.is_from_me,
+// the mentions, the reply target, and the client chat mark.
 
 // Self is the account owner, in every form their identity takes.
 type Self struct {
@@ -62,6 +64,31 @@ func (s Self) Is(jid string) bool {
 // fromMe is the reply-target lookup, for a reply whose target is not in the
 // chunk. It may be nil.
 func Direction(l Line, lines []Line, me Self, isGroup bool, modelDir string,
+	fromMe func(msgID string) bool) string {
+	return DirectionIn(l, lines, me, isGroup, false, modelDir, fromMe)
+}
+
+// DirectionIn is Direction for a chat that may be a client chat.
+//
+// The rules for on_me and asked_by_me always win: a client who mentions me
+// asks ME. Only when neither applies, in a client chat, a message from
+// somebody else that the model calls team_client is kept as team_client: a
+// client's request, defect or change for my team. A promise by somebody else
+// is still their own work, and is dropped.
+func DirectionIn(l Line, lines []Line, me Self, isGroup, isClient bool, modelDir string,
+	fromMe func(msgID string) bool) string {
+
+	dir := direction(l, lines, me, isGroup, modelDir, fromMe)
+	if dir != "" || !isClient || modelDir != DirTeamClient {
+		return dir
+	}
+	if l.FromMe || me.Is(l.SenderJID) || looksLikeCommitment(normalise(l.Text)) {
+		return ""
+	}
+	return DirTeamClient
+}
+
+func direction(l Line, lines []Line, me Self, isGroup bool, modelDir string,
 	fromMe func(msgID string) bool) string {
 
 	text := normalise(l.Text)

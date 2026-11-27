@@ -76,7 +76,7 @@ type Outcome struct {
 	// ThemeID says which theme a kept item ended in: a task id, or on a dry
 	// run a negative number that stands for a theme made in this run.
 	ThemeID int64
-	// Direction is the one code confirmed: on_me or asked_by_me.
+	// Direction is the one code confirmed: on_me, asked_by_me or team_client.
 	Direction  string
 	EvidenceID string
 	// Evidence is the quote the model gave. Kept so the evaluation command can
@@ -105,7 +105,8 @@ const forwardWindow = 7 * 24 * 3600
 const dedupeWindow = 14 * 24 * 3600
 
 // Run extracts themes from one chat: a few bigger pieces of work, each with
-// its grouped items, and only work on me or asked by me.
+// its grouped items, and only work on me or asked by me — or, in a client
+// chat, a client's request to my team.
 func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Result, error) {
 	res := Result{Rejections: map[RejectReason]int{}}
 	say := func(format string, args ...any) {
@@ -146,6 +147,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		return res, fmt.Errorf("roster: %w", err)
 	}
 	chatName := chatDisplayName(d.Store, spec.ChatJID)
+	isClient := d.Store.IsClientChat(spec.ChatJID)
 
 	open := openTasks(d.Store, spec.ChatJID)
 	origins := map[string]bool{}
@@ -177,7 +179,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 	// this run makes, so the next chunk can grow it instead of starting a
 	// second one.
 	me := LoadSelf(d.Store)
-	known := openThemes(d.Store, spec.ChatJID, me)
+	known := openThemes(d.Store, spec.ChatJID, me, isClient)
 	// closeTheme forgets a theme that was finished during this run, so no
 	// later chunk adds items to it, and no completion is asked about it again.
 	closeTheme := func(id int64) {
@@ -233,7 +235,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		started := time.Now()
 		out, err := d.Extractor.Extract(ctx, ExtractInput{
 			Chunk: chunk, Roster: people, OwnName: ownName,
-			ChatName: chatName, IsGroup: isGroup,
+			ChatName: chatName, IsGroup: isGroup, IsClientChat: isClient,
 			OpenThemes: append([]OpenTheme{}, known...),
 		})
 		if err != nil {
@@ -318,7 +320,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					res.Outcomes = append(res.Outcomes, base)
 					continue
 				}
-				dir := Direction(v.Line, chunk.Lines, me, isGroup, p.Direction, replyFromMe)
+				dir := DirectionIn(v.Line, chunk.Lines, me, isGroup, isClient, p.Direction, replyFromMe)
 				if dir == "" {
 					drop(base, q, RejectNotMine)
 					continue
@@ -337,13 +339,12 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 			}
 
 			// One theme, one direction: the assignee must be right. A theme
-			// that mixes "on me" and "asked by me" items is split in two, the
-			// model's direction first.
+			// that mixes directions is split, the model's direction first.
 			order := []string{}
-			if p.Direction == DirOnMe || p.Direction == DirAskedByMe {
+			if p.Direction == DirOnMe || p.Direction == DirAskedByMe || p.Direction == DirTeamClient {
 				order = append(order, p.Direction)
 			}
-			for _, x := range []string{DirOnMe, DirAskedByMe} {
+			for _, x := range []string{DirOnMe, DirAskedByMe, DirTeamClient} {
 				if x != p.Direction {
 					order = append(order, x)
 				}
@@ -379,6 +380,20 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 						}
 					}
 					creator = me.JID
+				}
+				if dir == DirTeamClient {
+					// The owner is the team member the client named or
+					// answered, or nobody when the chat does not say. Never
+					// the client who asked.
+					owner, _ = ResolveOwner(first, people)
+					if sameParty(owner, first.Line.SenderJID) {
+						owner = ""
+					}
+					if me.Is(owner) {
+						dir = DirOnMe
+					} else {
+						creator = first.Line.SenderJID
+					}
 				}
 				if dir == DirOnMe {
 					owner = me.JID
@@ -700,12 +715,14 @@ func findTheme(known []OpenTheme, id int64) (OpenTheme, bool) {
 
 // openThemes lists the open themes the model may add to: this chat's, and
 // those of the circles this chat is in. Rejected ones are left out — the
-// user said no to them. A theme's direction is read from its assignee: me
-// means on me, anything else asked by me.
-func openThemes(store *db.Store, chatJID string, me Self) []OpenTheme {
+// user said no to them. A theme's direction is read from its people: on me
+// when I must do it; in a client chat, team_client when somebody else asked;
+// else asked by me, as before.
+func openThemes(store *db.Store, chatJID string, me Self, isClient bool) []OpenTheme {
 	rows, err := store.DB.Query(`
 		SELECT DISTINCT t.id, t.title, COALESCE(t.description,''),
-		       COALESCE(t.origin_chat_jid,''), COALESCE(t.assignee_jid,'')
+		       COALESCE(t.origin_chat_jid,''), COALESCE(t.assignee_jid,''),
+		       COALESCE(t.creator_jid,'')
 		FROM tasks t
 		LEFT JOIN task_circles tc ON tc.task_id = t.id
 		WHERE t.status IN ('open','in_progress') AND t.review_status != 'rejected'
@@ -722,12 +739,18 @@ func openThemes(store *db.Store, chatJID string, me Self) []OpenTheme {
 	out := []OpenTheme{}
 	for rows.Next() {
 		var t OpenTheme
-		var desc string
-		if rows.Scan(&t.ID, &t.Title, &desc, &t.ChatJID, &t.AssigneeJID) == nil {
+		var desc, creator string
+		if rows.Scan(&t.ID, &t.Title, &desc, &t.ChatJID, &t.AssigneeJID, &creator) == nil {
 			t.Items = ItemLines(desc)
-			t.Direction = DirAskedByMe
-			if me.Is(t.AssigneeJID) {
+			switch {
+			case me.Is(t.AssigneeJID):
 				t.Direction = DirOnMe
+			case isClient && creator != "" && !me.Is(creator):
+				// In a client chat, somebody else asked and it is not on
+				// me: a client's request to the team.
+				t.Direction = DirTeamClient
+			default:
+				t.Direction = DirAskedByMe
 			}
 			out = append(out, t)
 		}

@@ -100,6 +100,11 @@ func NewStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("migrate username columns: %w", err)
 	}
 
+	if err := seedClientChats(sqlDB); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("seed client chats: %w", err)
+	}
+
 	return &Store{DB: sqlDB}, nil
 }
 

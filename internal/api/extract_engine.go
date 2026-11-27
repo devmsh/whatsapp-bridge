@@ -71,6 +71,9 @@ func (s *Server) modelFor(engine string) string {
 // asking it a real question. The meeting timer checks this first, so an
 // engine that is off costs one check, not a run full of failed calls.
 func (s *Server) engineReady() error {
+	if s.testExtractor != nil {
+		return nil
+	}
 	engine, _ := s.currentEngine()
 	switch engine {
 	case engineOllama:
@@ -147,6 +150,9 @@ func (s *Server) handleExtractionEngine(w http.ResponseWriter, r *http.Request) 
 // extractorFor builds the engine named in settings, unless the caller asked
 // for something else.
 func (s *Server) extractorFor(engine, model string) (extract.Extractor, error) {
+	if s.testExtractor != nil {
+		return s.testExtractor, nil
+	}
 	if engine == "" {
 		engine, _ = s.currentEngine()
 	}
@@ -236,15 +242,7 @@ func (s *Server) runCircleExtraction(ctx context.Context, run *Run, circleID int
 			run.AddEvent(RunEvent{Kind: "info", Text: name + " skipped: " + err.Error()})
 			continue
 		}
-		total.Chunks += res.Chunks
-		total.Skipped += res.Skipped
-		total.Proposed += res.Proposed
-		total.Verified += res.Verified
-		total.Rejected += res.Rejected
-		total.Completions += res.Completions
-		for reason, n := range res.Rejections {
-			total.Rejections[reason] += n
-		}
+		addTotals(&total, res)
 	}
 	run.Finish(RunDone, "", summarise(ex.Name(), total), total.Verified, "")
 }
