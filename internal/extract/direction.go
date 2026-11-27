@@ -2,6 +2,7 @@ package extract
 
 import (
 	"strings"
+	"unicode"
 
 	"whatsapp-bridge-v2/internal/db"
 )
@@ -61,7 +62,7 @@ func (s Self) Is(jid string) bool {
 // fromMe is the reply-target lookup, for a reply whose target is not in the
 // chunk. It may be nil.
 func Direction(l Line, lines []Line, me Self, isGroup bool, modelDir string,
-	ownerText string, fromMe func(msgID string) bool) string {
+	fromMe func(msgID string) bool) string {
 
 	text := normalise(l.Text)
 
@@ -107,30 +108,34 @@ func Direction(l Line, lines []Line, me Self, isGroup bool, modelDir string,
 			return DirOnMe
 		}
 	}
-	if namesMe(text, ownerText, me.Name) {
+	if namesMe(text, me.Name) {
 		return DirOnMe
 	}
 	return ""
 }
 
-// namesMe says the message names the account owner.
+// namesMe says the message text itself names the account owner.
 //
-// The full name is enough. A first name alone is not — "محمد" is in half the
-// messages of any group — so it counts only when the model also said the
-// owner is me.
-func namesMe(text, ownerText, ownName string) bool {
-	name := normalise(ownName)
-	if name == "" || name == "me" {
+// A first name alone is never enough — "محمد" is in half the messages of any
+// group, and may be another Mohammed. So it needs at least two words of the
+// owner's name, side by side, in the text. The model's owner_text is never
+// used here: the prompt asks it to put the owner's name there for every
+// on_me theme, so it proves nothing. A one-word own name turns this rule off.
+func namesMe(text, ownName string) bool {
+	words := strings.Fields(normalise(ownName))
+	if len(words) < 2 {
 		return false
 	}
-	if strings.Contains(text, name) {
-		return true
-	}
-	if matchRoster(ownerText, []RosterPerson{{Name: ownName}}) == nil {
-		return false
-	}
-	for _, w := range strings.Fields(name) {
-		if len([]rune(w)) >= 3 && strings.Contains(text, w) {
+	// Punctuation next to a name ("Mohammed Shurrab،") must not hide it.
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			return ' '
+		}
+		return r
+	}, text)
+	padded := " " + strings.Join(strings.Fields(clean), " ") + " "
+	for i := 0; i+1 < len(words); i++ {
+		if strings.Contains(padded, " "+words[i]+" "+words[i+1]+" ") {
 			return true
 		}
 	}

@@ -29,6 +29,10 @@ func TestDirectionInAGroup(t *testing.T) {
 			extract.DirOnMe},
 		{"full name", extract.Line{SenderJID: saraJID, Text: "Mohammed Shurrab يراجع الملف"},
 			extract.DirOnMe},
+		{"two words of my name, with a comma", extract.Line{SenderJID: saraJID,
+			Text: "يا Mohammed Shurrab، جهز العقد"}, extract.DirOnMe},
+		// "محمد، جهز العقد" to another Mohammed: a first name is not me.
+		{"first name only", extract.Line{SenderJID: saraJID, Text: "Mohammed، جهز العقد لو سمحت"}, ""},
 		{"to someone else", extract.Line{SenderJID: saraJID, Text: "@Sami راجع الملف",
 			Mentions: []string{samiJID}}, ""},
 		{"their own promise", extract.Line{SenderJID: saraJID, Text: "انا هعملها بكرة",
@@ -39,12 +43,31 @@ func TestDirectionInAGroup(t *testing.T) {
 	}
 	// The model's "on me" cannot turn my request to Sara into my own work.
 	toSara := extract.Line{FromMe: true, Text: "@Sara جهزي العقد", Mentions: []string{saraJID}}
-	if got := extract.Direction(toSara, lines, me, true, extract.DirOnMe, "", nil); got != extract.DirAskedByMe {
+	if got := extract.Direction(toSara, lines, me, true, extract.DirOnMe, nil); got != extract.DirAskedByMe {
 		t.Errorf("my request to Sara: got %q want asked_by_me", got)
 	}
 	for _, tc := range cases {
-		if got := extract.Direction(tc.l, lines, me, true, "", "unknown", nil); got != tc.want {
+		if got := extract.Direction(tc.l, lines, me, true, "", nil); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestDirectionOneWordName — when my own name is one word, the name rule is
+// off: only a mention or a reply to me makes group work mine.
+func TestDirectionOneWordName(t *testing.T) {
+	st := newStore(t)
+	seedPeople(t, st, "team@g.us")
+	st.PutSyncState("intro_own_name", "Mohammed")
+	me := extract.LoadSelf(st)
+
+	byName := extract.Line{SenderJID: saraJID, Text: "Mohammed جهز العقد قبل الخميس"}
+	if got := extract.Direction(byName, nil, me, true, extract.DirOnMe, nil); got != "" {
+		t.Errorf("a one-word name must not count, got %q", got)
+	}
+	byMention := extract.Line{SenderJID: saraJID, Text: "@Mohammed جهز العقد قبل الخميس",
+		Mentions: []string{meJID}}
+	if got := extract.Direction(byMention, nil, me, true, "", nil); got != extract.DirOnMe {
+		t.Errorf("a mention of me still counts, got %q", got)
 	}
 }

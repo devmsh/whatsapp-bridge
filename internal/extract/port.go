@@ -114,6 +114,11 @@ type OpenTheme struct {
 	ID    int64
 	Title string
 	Items []string
+	// ChatJID, Direction and AssigneeJID let code attach by title only to a
+	// theme of the same chat, the same direction and the same owner.
+	ChatJID     string
+	Direction   string
+	AssigneeJID string
 }
 
 // OpenTask is an existing task the model is asked to watch for completions of.

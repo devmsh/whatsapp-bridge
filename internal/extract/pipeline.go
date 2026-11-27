@@ -2,6 +2,7 @@ package extract
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -175,8 +176,26 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 	// The themes the model may add to: the chat's open ones, and every theme
 	// this run makes, so the next chunk can grow it instead of starting a
 	// second one.
-	known := openThemes(d.Store, spec.ChatJID)
 	me := LoadSelf(d.Store)
+	known := openThemes(d.Store, spec.ChatJID, me)
+	// closeTheme forgets a theme that was finished during this run, so no
+	// later chunk adds items to it, and no completion is asked about it again.
+	closeTheme := func(id int64) {
+		k := known[:0]
+		for _, t := range known {
+			if t.ID != id {
+				k = append(k, t)
+			}
+		}
+		known = k
+		o := open[:0]
+		for _, t := range open {
+			if t.ID != id {
+				o = append(o, t)
+			}
+		}
+		open = o
+	}
 	replyFromMe := func(msgID string) bool {
 		var v int
 		d.Store.DB.QueryRow(`SELECT COALESCE(is_from_me,0) FROM messages
@@ -197,6 +216,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				completeTask(d.Store, c, spec.ChatJID)
 			}
 			res.Completions++
+			closeTheme(c.TaskID)
 		}
 
 		if Skippable(chunk, origins) {
@@ -219,10 +239,13 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		if err != nil {
 			// One bad chunk must not cost the whole run, and the watermark has
 			// not moved, so the next run will see these messages again.
-			say("chunk %d failed: %v", chunk.Index, err)
+			// The run stops here. Going on would let a later chunk move the
+			// watermark past these unread messages; the next run starts again
+			// from this chunk.
+			say("chunk %d failed, stopping here: %v", chunk.Index, err)
 			res.FailedChunks++
 			res.LastError = err.Error()
-			continue
+			return res, nil
 		}
 		res.ChunkMS = append(res.ChunkMS, time.Since(started).Milliseconds())
 
@@ -257,9 +280,6 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				} else {
 					res.Rejections[RejectUnknownTheme]++
 				}
-			}
-			if attach == 0 && title != "" {
-				attach = similarTheme(known, title)
 			}
 
 			var items []Verified
@@ -298,8 +318,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					res.Outcomes = append(res.Outcomes, base)
 					continue
 				}
-				dir := Direction(v.Line, chunk.Lines, me, isGroup, p.Direction,
-					p.OwnerText, replyFromMe)
+				dir := Direction(v.Line, chunk.Lines, me, isGroup, p.Direction, replyFromMe)
 				if dir == "" {
 					drop(base, q, RejectNotMine)
 					continue
@@ -317,77 +336,100 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				continue
 			}
 
-			// The theme's direction: the model's, when an item confirms it;
-			// otherwise what the first good item says.
-			dir := dirs[0]
-			for _, x := range dirs {
-				if x == p.Direction {
-					dir = x
-					break
+			// One theme, one direction: the assignee must be right. A theme
+			// that mixes "on me" and "asked by me" items is split in two, the
+			// model's direction first.
+			order := []string{}
+			if p.Direction == DirOnMe || p.Direction == DirAskedByMe {
+				order = append(order, p.Direction)
+			}
+			for _, x := range []string{DirOnMe, DirAskedByMe} {
+				if x != p.Direction {
+					order = append(order, x)
 				}
 			}
-			first := items[0]
-			for i := range items {
-				if dirs[i] == dir {
-					first = items[i]
-					break
-				}
-			}
-
-			owner, creator := "", ""
-			if dir == DirAskedByMe {
-				owner, _ = ResolveOwner(first, people)
-				if me.Is(owner) {
-					// "I'll do it" written by me: the work is mine after all.
-					dir = DirOnMe
-				} else if owner == "" && !isGroup {
-					// In a one-to-one chat there is only one other person.
-					for _, pp := range people {
-						if !me.Is(pp.JID) {
-							owner = pp.JID
-							break
-						}
+			explicitUsed := false
+			for _, dir := range order {
+				var gItems []Verified
+				var gPending []Outcome
+				for i := range items {
+					if dirs[i] == dir {
+						gItems = append(gItems, items[i])
+						gPending = append(gPending, pending[i])
 					}
 				}
-				creator = me.JID
-			}
-			if dir == DirOnMe {
-				owner = me.JID
-				creator = first.Line.SenderJID
-				if first.Line.FromMe || creator == "" {
+				if len(gItems) == 0 {
+					continue
+				}
+				first := gItems[0]
+
+				owner, creator := "", ""
+				if dir == DirAskedByMe {
+					owner, _ = ResolveOwner(first, people)
+					if me.Is(owner) {
+						// "I'll do it" written by me: the work is mine after all.
+						dir = DirOnMe
+					} else if owner == "" && !isGroup {
+						// In a one-to-one chat there is only one other person.
+						for _, pp := range people {
+							if !me.Is(pp.JID) {
+								owner = pp.JID
+								break
+							}
+						}
+					}
 					creator = me.JID
 				}
-			}
-			for i := range pending {
-				pending[i].Direction = dirs[i]
-			}
-
-			fwd := map[string][2]string{}
-			for _, v := range items {
-				if c, m := ForwardedOrigin(d.Store, v.Line, spec.ChatJID, forwardWindow); c != "" {
-					fwd[v.Line.MessageID] = [2]string{c, m}
+				if dir == DirOnMe {
+					owner = me.JID
+					creator = first.Line.SenderJID
+					if first.Line.FromMe || creator == "" {
+						creator = me.JID
+					}
 				}
-			}
-			dueAt := ResolveDue(p.DueText, first.Line.TS, d.Loc)
-			for i := range pending {
-				pending[i].OwnerJID = owner
-				pending[i].DueAt = dueAt
-				pending[i].Resolvable = len(items[i].Line.Mentions) > 0 || items[i].Line.ReplyTo != ""
-			}
 
-			survivors = append(survivors, survivor{
-				th: KeptTheme{
-					AttachTo: attach, Title: title, Direction: dir,
-					Priority: p.PriorityHint, Confidence: p.Confidence,
-					Items: items, OwnerJID: owner, CreatorJID: creator,
-					DueAt: dueAt, DueText: p.DueText, Forwards: fwd,
-				},
-				pending: pending,
-				proposal: ProposedTask{
-					Title: title, OwnerText: p.OwnerText,
-					EvidenceID: first.Line.MessageID, Evidence: first.Task.Evidence,
-				},
-			})
+				// The model's theme_id is used for the group whose direction
+				// matches that theme. Otherwise code may attach by title, but
+				// only inside this chat, same direction, same owner.
+				target := int64(0)
+				if attach != 0 && !explicitUsed {
+					if t, ok := findTheme(known, attach); ok && t.Direction == dir {
+						target = attach
+						explicitUsed = true
+					}
+				}
+				if target == 0 && title != "" {
+					target = similarTheme(known, title, spec.ChatJID, dir, owner)
+				}
+
+				fwd := map[string][2]string{}
+				for _, v := range gItems {
+					if c, m := ForwardedOrigin(d.Store, v.Line, spec.ChatJID, forwardWindow); c != "" {
+						fwd[v.Line.MessageID] = [2]string{c, m}
+					}
+				}
+				dueAt := ResolveDue(p.DueText, first.Line.TS, d.Loc)
+				for i := range gPending {
+					gPending[i].Direction = dir
+					gPending[i].OwnerJID = owner
+					gPending[i].DueAt = dueAt
+					gPending[i].Resolvable = len(gItems[i].Line.Mentions) > 0 || gItems[i].Line.ReplyTo != ""
+				}
+
+				survivors = append(survivors, survivor{
+					th: KeptTheme{
+						AttachTo: target, Title: title, Direction: dir,
+						Priority: p.PriorityHint, Confidence: p.Confidence,
+						Items: gItems, OwnerJID: owner, CreatorJID: creator,
+						DueAt: dueAt, DueText: p.DueText, Forwards: fwd,
+					},
+					pending: gPending,
+					proposal: ProposedTask{
+						Title: title, OwnerText: p.OwnerText,
+						EvidenceID: first.Line.MessageID, Evidence: first.Task.Evidence,
+					},
+				})
+			}
 		}
 
 		// The second opinion. Code has checked everything code can check; what
@@ -405,6 +447,9 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 			})
 		}
 		keep := judgeItems(ctx, d, chunk, jitems, say)
+		// A failed write stops the run before the watermark moves, so the
+		// next run reads this chunk again.
+		writeFailed := false
 
 		for i, sv := range survivors {
 			if !keep[i] {
@@ -430,13 +475,21 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				texts = append(texts, v.Task.Title)
 			}
 			themeID := sv.th.AttachTo
-			if themeID != 0 {
-				if !d.DryRun {
-					if _, err := AppendToTheme(d.Store, meta, sv.th); err != nil {
-						say("could not add to theme %d: %v", themeID, err)
-						continue
+			if themeID != 0 && !d.DryRun {
+				if _, err := AppendToTheme(d.Store, meta, sv.th); err != nil {
+					if errors.Is(err, ErrThemeClosed) {
+						// Closed since we read it: the items start a new theme.
+						closeTheme(themeID)
+						themeID = 0
+						sv.th.AttachTo = 0
+					} else {
+						say("could not add to theme %d, stopping here: %v", themeID, err)
+						writeFailed = true
+						break
 					}
 				}
+			}
+			if themeID != 0 {
 				for k := range known {
 					if known[k].ID == themeID {
 						known[k].Items = append(known[k].Items, texts...)
@@ -450,13 +503,17 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				} else {
 					task, err := PersistTheme(d.Store, meta, sv.th)
 					if err != nil {
-						say("could not save %q: %v", sv.th.Title, err)
-						continue
+						say("could not save %q, stopping here: %v", sv.th.Title, err)
+						writeFailed = true
+						break
 					}
 					themeID = task.ID
 					res.Tasks = append(res.Tasks, *task)
 				}
-				known = append(known, OpenTheme{ID: themeID, Title: sv.th.Title, Items: texts})
+				known = append(known, OpenTheme{
+					ID: themeID, Title: sv.th.Title, Items: texts,
+					ChatJID: spec.ChatJID, Direction: sv.th.Direction, AssigneeJID: sv.th.OwnerJID,
+				})
 				res.NewThemes++
 			}
 			verified++
@@ -470,6 +527,11 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		if !d.DryRun {
 			RecordCall(d.Store, meta, "extract", chunk, time.Since(started),
 				len(out.Themes), verified, rejected)
+		}
+		if writeFailed {
+			res.FailedChunks++
+			res.LastError = "could not write a theme"
+			return res, nil
 		}
 		say("chunk %d: %d theme(s) proposed, %d kept", chunk.Index, len(out.Themes), verified)
 
@@ -489,6 +551,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					if !d.DryRun {
 						completeTask(d.Store, c, spec.ChatJID)
 					}
+					closeTheme(c.TaskID)
 				}
 				if !d.DryRun {
 					RecordCall(d.Store, meta, "completion", chunk, time.Since(started),
@@ -605,12 +668,20 @@ func chatDisplayName(store *db.Store, chatJID string) string {
 // The same number the evaluation command uses to match a proposal to a label.
 const sameWorkTitle = 0.6
 
-// similarTheme finds a known theme with nearly the same title, so a model
-// that forgot to give the theme_id still grows the theme instead of making a
-// second one. 0 when there is none.
-func similarTheme(known []OpenTheme, title string) int64 {
+// similarTheme finds an open theme with nearly the same title, so a model
+// that forgot the theme_id still grows the theme instead of making a second
+// one. Only a theme of the SAME chat, the same direction and the same owner
+// counts: a title alone must never move my request to Ali onto Sara's theme.
+// 0 when there is none.
+func similarTheme(known []OpenTheme, title, chatJID, dir, owner string) int64 {
 	best, bestScore := int64(0), 0.0
 	for _, t := range known {
+		if t.ChatJID != chatJID || t.Direction != dir {
+			continue
+		}
+		if !(t.AssigneeJID == "" && owner == "") && !sameParty(t.AssigneeJID, owner) {
+			continue
+		}
 		if s := TitleSimilarity(t.Title, title); s >= sameWorkTitle && s > bestScore {
 			best, bestScore = t.ID, s
 		}
@@ -618,15 +689,26 @@ func similarTheme(known []OpenTheme, title string) int64 {
 	return best
 }
 
+func findTheme(known []OpenTheme, id int64) (OpenTheme, bool) {
+	for _, t := range known {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return OpenTheme{}, false
+}
+
 // openThemes lists the open themes the model may add to: this chat's, and
 // those of the circles this chat is in. Rejected ones are left out — the
-// user said no to them.
-func openThemes(store *db.Store, chatJID string) []OpenTheme {
+// user said no to them. A theme's direction is read from its assignee: me
+// means on me, anything else asked by me.
+func openThemes(store *db.Store, chatJID string, me Self) []OpenTheme {
 	rows, err := store.DB.Query(`
-		SELECT DISTINCT t.id, t.title, COALESCE(t.description,'')
+		SELECT DISTINCT t.id, t.title, COALESCE(t.description,''),
+		       COALESCE(t.origin_chat_jid,''), COALESCE(t.assignee_jid,'')
 		FROM tasks t
 		LEFT JOIN task_circles tc ON tc.task_id = t.id
-		WHERE t.status NOT IN ('done','cancelled') AND t.review_status != 'rejected'
+		WHERE t.status IN ('open','in_progress') AND t.review_status != 'rejected'
 		  AND t.parent_id IS NULL
 		  AND (t.origin_chat_jid = ?1
 		       OR tc.circle_id IN (SELECT circle_id FROM circle_members
@@ -641,8 +723,12 @@ func openThemes(store *db.Store, chatJID string) []OpenTheme {
 	for rows.Next() {
 		var t OpenTheme
 		var desc string
-		if rows.Scan(&t.ID, &t.Title, &desc) == nil {
+		if rows.Scan(&t.ID, &t.Title, &desc, &t.ChatJID, &t.AssigneeJID) == nil {
 			t.Items = ItemLines(desc)
+			t.Direction = DirAskedByMe
+			if me.Is(t.AssigneeJID) {
+				t.Direction = DirOnMe
+			}
 			out = append(out, t)
 		}
 	}

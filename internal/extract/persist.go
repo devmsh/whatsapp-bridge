@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -19,6 +20,10 @@ type RunMeta struct {
 	Engine  string
 	ChatJID string
 }
+
+// ErrThemeClosed says the theme is done, cancelled, rejected or gone, so no
+// item may be added to it.
+var ErrThemeClosed = errors.New("theme is closed")
 
 // RoleEvidence links a theme to the message behind one of its items.
 const RoleEvidence = "evidence"
@@ -87,7 +92,7 @@ func AppendToTheme(store *db.Store, meta RunMeta, th KeptTheme) (int, error) {
 		return 0, err
 	}
 	if task == nil {
-		return 0, nil
+		return 0, ErrThemeClosed
 	}
 	linked := map[string]bool{}
 	links, _ := store.GetTaskMessages(task.ID)
@@ -107,10 +112,17 @@ func AppendToTheme(store *db.Store, meta RunMeta, th KeptTheme) (int, error) {
 	for _, v := range fresh {
 		texts = append(texts, v.Task.Title)
 	}
-	task.Description = AppendItemLines(task.Description, texts)
-	// UpdateTask also moves updated_at, so the theme reads as recent again.
-	if err := store.UpdateTask(task); err != nil {
+	// The status check is inside the write, so a theme closed or rejected
+	// between the read and now is never grown. updated_at moves, so the
+	// theme reads as recent again.
+	r, err := store.DB.Exec(`UPDATE tasks SET description = ?, updated_at = ?
+		WHERE id = ? AND status IN ('open','in_progress') AND review_status != 'rejected'`,
+		AppendItemLines(task.Description, texts), time.Now().Unix(), task.ID)
+	if err != nil {
 		return 0, err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return 0, ErrThemeClosed
 	}
 	th.Items = fresh
 	linkItems(store, meta, task.ID, th)
