@@ -77,16 +77,16 @@ func (s *Server) debugServices() []serviceInfo {
 
 		info := serviceInfo{
 			Name:         "Task extraction",
-			Does:         "Reads new messages in one circle at a time and proposes tasks.",
+			Does:         "Reads new messages in every allowed chat, one chat at a time, and proposes themes.",
 			Enabled:      enabled,
 			Running:      running,
-			Schedule:     "checks every 10 minutes, one circle per " + plural(hours, "hour"),
+			Schedule:     "checks every 10 minutes, each chat once per " + plural(hours, "hour"),
 			TickSeconds:  600,
 			LastTickedAt: lastTick,
 			LastRunID:    lastRun,
 			Detail: map[string]any{
 				"interval_hours": hours,
-				"due_circles":    s.dueCircleCount(),
+				"due_chats":      s.dueChatCount(),
 			},
 		}
 		if lastTick > 0 {
@@ -332,14 +332,11 @@ func (s *Server) debugDatabase() map[string]any {
 	return out
 }
 
-func (s *Server) dueCircleCount() int {
+func (s *Server) dueChatCount() int {
 	if s.autoExtract == nil {
 		return 0
 	}
-	if _, _, ok := s.autoExtract.pickDueCircle(); ok {
-		return 1
-	}
-	return 0
+	return len(s.autoExtract.dueChats())
 }
 
 func (s *Server) pendingMeetingCount() int {

@@ -7,6 +7,7 @@ import (
 
 	"whatsapp-bridge-v2/internal/config"
 	"whatsapp-bridge-v2/internal/db"
+	"whatsapp-bridge-v2/internal/extract"
 	"whatsapp-bridge-v2/internal/llmlog"
 	"whatsapp-bridge-v2/internal/wa"
 )
@@ -36,6 +37,9 @@ type Server struct {
 	// embedder gives messages vectors and keeps the meeting classifier, the
 	// scanner's second signal next to the keyword rule. See embed_worker.go.
 	embedder *EmbedWorker
+	// testExtractor, when set, is the engine every extraction uses. Tests
+	// only.
+	testExtractor extract.Extractor
 }
 
 // StartProfiler starts the background entity-profiling worker and daily refresh.
@@ -242,6 +246,7 @@ func (s *Server) registerRoutes() {
 
 	// Auto / continuous extraction
 	s.mux.HandleFunc("/api/v2/extractions/auto", s.handleAutoExtract)
+	s.mux.HandleFunc("/api/v2/extractions/backfill", s.handleExtractionBackfill)
 	s.mux.HandleFunc("/api/v2/extractions/stats", s.handleExtractionStats)
 	s.mux.HandleFunc("/api/v2/extractions/models", s.handleExtractionModels)
 	s.mux.HandleFunc("/api/v2/extractions/engine", s.handleExtractionEngine)

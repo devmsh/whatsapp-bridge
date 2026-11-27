@@ -114,6 +114,8 @@ func (s *Server) handleChatByJID(w http.ResponseWriter, r *http.Request) {
 		s.handleChatEvents(w, r, jid)
 	case "calls":
 		s.handleChatCalls(w, r, jid)
+	case "client":
+		s.handleChatClient(w, r, jid)
 	default:
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
@@ -307,4 +309,38 @@ func (s *Server) handleChatDisappearing(w http.ResponseWriter, r *http.Request, 
 	}
 
 	jsonOK(w, map[string]bool{"success": true})
+}
+
+// handleChatClient gets or sets the "client chat" mark of a chat. In a client
+// chat the task extractor also keeps a client's request to the team.
+//
+//	GET /api/v2/chats/{jid}/client             -> {jid, client}
+//	PUT /api/v2/chats/{jid}/client {client}    -> {jid, client}
+func (s *Server) handleChatClient(w http.ResponseWriter, r *http.Request, jid string) {
+	if jid == "" {
+		jsonError(w, 400, "missing jid")
+		return
+	}
+	if !s.guardChatAccess(w, r, jid) {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+	case http.MethodPut, http.MethodPost:
+		var req struct {
+			Client *bool `json:"client"`
+		}
+		if err := decodeJSON(r, &req); err != nil || req.Client == nil {
+			jsonError(w, 400, "body must be {\"client\": true|false}")
+			return
+		}
+		if err := s.store.SetClientChat(jid, *req.Client); err != nil {
+			jsonError(w, 500, err.Error())
+			return
+		}
+	default:
+		methodNotAllowed(w)
+		return
+	}
+	jsonOK(w, map[string]any{"jid": jid, "client": s.store.IsClientChat(jid)})
 }
