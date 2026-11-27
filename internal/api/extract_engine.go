@@ -253,7 +253,8 @@ func summarise(engine string, r extract.Result) string {
 	// Proposed = kept + dropped + deduped. Leaving the last one out made the
 	// line look like it had lost count.
 	deduped := r.Rejections["duplicate"] + r.Rejections["same_work"]
-	out := fmt.Sprintf("%s: %d proposed, %d kept, %d dropped across %d chunk(s)",
+	// The numbers count themes (one theme = one task with grouped items).
+	out := fmt.Sprintf("%s: %d theme(s) proposed, %d kept, %d dropped across %d chunk(s)",
 		engine, r.Proposed, r.Verified, r.Rejected, r.Chunks)
 	if deduped > 0 {
 		out += fmt.Sprintf("; %d already said elsewhere", deduped)
