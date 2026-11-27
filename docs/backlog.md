@@ -3,6 +3,13 @@
 Ideas we decided not to do now. Top = most valuable next. One idea = one
 block. When an idea is done or dropped, delete its block.
 
+## Done-check misses tasks past the 60-task cap in busy groups
+Why: a chat watches at most 60 open tasks (newest updated first). The "New Ai App" group already has 86 open circle tasks, so the oldest 26 are never checked for "done" there. A delivery for one of them is missed.
+Where: `openTasks` in `internal/extract/pipeline.go`. Ideas: give the chat's own tasks and tasks with a message in the chat first place, then fill with circle tasks; or send only tasks whose words match the chunk.
+Size: S
+Added: 2026-11-28
+Depends on: nothing
+
 ## Measure the meeting updater against labelled chats
 
 Why: the "what changed?" engine went live on 2026-09-18 judged by eye only:
