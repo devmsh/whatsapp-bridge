@@ -96,3 +96,39 @@ func TestPurgeChatsContent(t *testing.T) {
 		t.Errorf("other chat's file was removed: %v", err)
 	}
 }
+
+// TestPurgeRemovesEmbeddings checks that a purge also removes the message
+// vectors of the purged chat, and keeps those of other chats.
+func TestPurgeRemovesEmbeddings(t *testing.T) {
+	st := newTestStore(t)
+	hidden, other := "111@s.whatsapp.net", "222@s.whatsapp.net"
+	for _, m := range []*db.Message{
+		{ID: "h1", ChatJID: hidden, Content: "secret", Timestamp: 10},
+		{ID: "o1", ChatJID: other, Content: "normal", Timestamp: 11},
+	} {
+		if err := st.StoreMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vec := []byte{0, 0, 128, 63}
+	if err := st.SaveEmbeddings("m", []db.MessageEmbedding{
+		{MessageID: "h1", ChatJID: hidden, Vec: vec},
+		{MessageID: "o1", ChatJID: other, Vec: vec},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PurgeChatsContent([]string{hidden}); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, _ := st.DB.Query(`SELECT chat_jid FROM message_embeddings`)
+	for rows.Next() {
+		var j string
+		rows.Scan(&j)
+		left = append(left, j)
+	}
+	rows.Close()
+	if len(left) != 1 || left[0] != other {
+		t.Fatalf("vectors left: %v, want only %s", left, other)
+	}
+}

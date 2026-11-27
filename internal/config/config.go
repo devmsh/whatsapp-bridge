@@ -34,6 +34,12 @@ type Config struct {
 
 	// History sync period — applied only at pairing (re-link to change).
 	HistoryPeriod string // "3months" | "1year" | "everything"
+
+	// Embedding filter for the meeting scanner (internal/embed).
+	// BRIDGE_EMBED=off turns it off fully. BRIDGE_EMBED_MODEL_DIR is where the
+	// model files live; they are downloaded there once when missing.
+	EmbedEnabled  bool
+	EmbedModelDir string
 }
 
 func envBool(key string, def bool) bool {
@@ -190,6 +196,12 @@ func Load() *Config {
 	c.HistoryPeriod = "3months"
 	if v := os.Getenv("BRIDGE_HISTORY_PERIOD"); v != "" {
 		c.HistoryPeriod = v
+	}
+
+	c.EmbedEnabled = strings.ToLower(strings.TrimSpace(os.Getenv("BRIDGE_EMBED"))) != "off"
+	c.EmbedModelDir = "store/models/multilingual-e5-small"
+	if v := os.Getenv("BRIDGE_EMBED_MODEL_DIR"); v != "" {
+		c.EmbedModelDir = v
 	}
 
 	return c

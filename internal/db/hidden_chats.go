@@ -205,6 +205,8 @@ func (s *Store) HideChatAndClear(jid string) (HideClearResult, error) {
 		n, _ := r.RowsAffected()
 		res.MediaRowsDeleted = int(n)
 	}
+	// 5b) Message vectors for this chat (the embedding filter).
+	tx.Exec(`DELETE FROM message_embeddings WHERE chat_jid = ?`, jid)
 
 	// 6) Extraction watermark.
 	if r, e := tx.Exec(`DELETE FROM chat_extraction_state WHERE chat_jid = ?`, jid); e == nil {
