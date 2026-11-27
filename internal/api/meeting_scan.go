@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"whatsapp-bridge-v2/internal/db"
+	"whatsapp-bridge-v2/internal/embed"
 	"whatsapp-bridge-v2/internal/extract"
 )
 
@@ -42,6 +43,10 @@ type MeetingScanner struct {
 	lastTickedAt int64
 	lastScanned  int // chats looked at on the last keyword pass
 	lastFlagged  int // of those, how many had meeting talk
+	// embedOnlyHits counts messages, since start, that only the embedding
+	// classifier flagged (the keyword rule did not). It shows what the
+	// second signal adds.
+	embedOnlyHits int
 	// refreshStreak counts consecutive ticks that gave the refresh the turn
 	// instead of the finder. See refreshTurn.
 	refreshStreak int
@@ -274,7 +279,9 @@ func (m *MeetingScanner) scanForMeetingTalk() (scanned, flagged int) {
 			// Nothing meeting-shaped in the new messages, so the model has no
 			// reason to read them — ever. Move the watermark past them now,
 			// or every future tick re-reads the same chatter.
-			m.s.store.AdvanceMeetingScan(c.jid, c.maxTS, "", 0)
+			if upTo := m.safeWatermark(c.jid, since, c.maxTS); upTo > since {
+				m.s.store.AdvanceMeetingScan(c.jid, upTo, "", 0)
+			}
 			continue
 		}
 		flagged++
@@ -283,34 +290,83 @@ func (m *MeetingScanner) scanForMeetingTalk() (scanned, flagged int) {
 	return scanned, flagged
 }
 
+// embedHoldMax is the longest the watermark waits for a message to get its
+// vector. After that the message is passed by, so a model that never loads
+// cannot freeze the scanner.
+const embedHoldMax = 24 * 3600
+
+// safeWatermark is how far the watermark may move after a pass with no hits.
+// With no classifier it is maxTS, as before. With a classifier, it stops
+// just before the oldest message that has text but no vector yet (the last
+// minutes, the backlog, a voice note transcribed later), so that message is
+// scored on a later tick. Messages older than embedHoldMax are not waited for.
+func (m *MeetingScanner) safeWatermark(chatJID string, since, maxTS int64) int64 {
+	clf := m.s.embedder.Classifier()
+	if clf == nil {
+		return maxTS
+	}
+	oldest := m.s.store.OldestUnembeddedSince(chatJID, clf.Model, since)
+	if oldest == 0 {
+		return maxTS
+	}
+	upTo := oldest - 1
+	if floor := maxTS - embedHoldMax; upTo < floor {
+		upTo = floor
+	}
+	return min(upTo, maxTS)
+}
+
 // countMeetingTalk counts new messages in one chat that read like meeting
 // talk, and returns the newest such message's time.
+//
+// A message counts when the keyword rule matches, OR when the embedding
+// classifier scores its vector at or above its threshold (see
+// embed_worker.go). With no classifier, only the keyword rule counts, exactly
+// as before.
 func (m *MeetingScanner) countMeetingTalk(chatJID string, since int64) (int, int64) {
+	clf := m.s.embedder.Classifier()
+	model := "" // no row matches "", so no vectors are read
+	if clf != nil {
+		model = clf.Model
+	}
 	// content plus the caption: a meeting is often arranged under a shared
 	// photo of a schedule. Voice-note transcripts live in content too, once
 	// the media worker has filled them in.
 	rows, err := m.s.store.DB.Query(`
-		SELECT COALESCE(content, ''), COALESCE(media_caption, ''), COALESCE(timestamp, 0)
-		FROM messages
-		WHERE chat_jid = ? AND timestamp > ? AND is_deleted = 0
-		ORDER BY timestamp ASC LIMIT 2000`, chatJID, since)
+		SELECT COALESCE(msg.content, ''), COALESCE(msg.media_caption, ''), COALESCE(msg.timestamp, 0), e.vec
+		FROM messages msg
+		LEFT JOIN message_embeddings e
+		  ON e.message_id = msg.id AND e.chat_jid = msg.chat_jid AND e.model = ?
+		WHERE msg.chat_jid = ? AND msg.timestamp > ? AND msg.is_deleted = 0
+		ORDER BY msg.timestamp ASC LIMIT 2000`, model, chatJID, since)
 	if err != nil {
 		return 0, 0
 	}
 	defer rows.Close()
 
-	hits := 0
+	hits, embedOnly := 0, 0
 	var lastHit int64
 	for rows.Next() {
 		var text, caption string
 		var ts int64
-		if rows.Scan(&text, &caption, &ts) != nil {
+		var vec []byte
+		if rows.Scan(&text, &caption, &ts, &vec) != nil {
 			continue
 		}
-		if extract.MentionsMeetingTalk(text) || extract.MentionsMeetingTalk(caption) {
+		hit := extract.MentionsMeetingTalk(text) || extract.MentionsMeetingTalk(caption)
+		if !hit && clf != nil && len(vec) > 0 && clf.Flags(embed.DecodeVec(vec)) {
+			hit = true
+			embedOnly++
+		}
+		if hit {
 			hits++
 			lastHit = ts
 		}
+	}
+	if embedOnly > 0 {
+		m.mu.Lock()
+		m.embedOnlyHits += embedOnly
+		m.mu.Unlock()
 	}
 	return hits, lastHit
 }
@@ -460,6 +516,9 @@ type meetingScanStatus struct {
 	LastScanned   int    `json:"last_scanned"`
 	LastFlagged   int    `json:"last_flagged"`
 	Waiting       int    `json:"waiting"` // chats with meeting talk not yet read
+	// EmbedOnlyHits: messages since start flagged by the embedding
+	// classifier alone.
+	EmbedOnlyHits int `json:"embed_only_hits"`
 }
 
 func (m *MeetingScanner) status() meetingScanStatus {
@@ -473,6 +532,7 @@ func (m *MeetingScanner) status() meetingScanStatus {
 		LastTickedAt:  m.lastTickedAt,
 		LastScanned:   m.lastScanned,
 		LastFlagged:   m.lastFlagged,
+		EmbedOnlyHits: m.embedOnlyHits,
 	}
 	m.mu.Unlock()
 	if st.LastTickedAt > 0 {

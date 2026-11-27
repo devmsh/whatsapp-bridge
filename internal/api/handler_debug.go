@@ -120,11 +120,50 @@ func (s *Server) debugServices() []serviceInfo {
 				"last_flagged":     st.LastFlagged,
 				"keyword_pass":     "runs every tick, no model",
 				"meetings_pending": s.pendingMeetingCount(),
+				"embed_only_hits":  st.EmbedOnlyHits,
 			},
 		}
 		info.Health = health(st.Enabled, st.Running, st.LastTickedAt, 900)
 		if !st.Enabled {
 			info.Note = "Switched off. New meetings will not be found."
+		}
+		out = append(out, info)
+	}
+
+	// The embedding filter: message vectors and the meeting classifier.
+	if e := s.embedder; e != nil {
+		st := e.status()
+		info := serviceInfo{
+			Name: "Embedding filter",
+			Does: "Gives each message a vector with a small local model, and scores " +
+				"how much it looks like meeting talk. Helps the meeting scanner.",
+			Enabled:     st.Enabled,
+			Running:     st.State == "downloading" || st.State == "loading" || st.Waiting > 0,
+			Schedule:    "every 2 minutes, " + strconv.Itoa(embedPassSize) + " messages per pass; retrains daily",
+			TickSeconds: int(embedTick / time.Second),
+			Detail: map[string]any{
+				"state":       st.State,
+				"model":       st.Model,
+				"embedded":    st.Embedded,
+				"waiting":     st.Waiting,
+				"classifier":  st.Classifier,
+				"last_pass_n": st.LastPassN,
+			},
+			Note: st.Error,
+		}
+		switch {
+		case !st.Enabled:
+			info.Health = "off"
+			info.Note = "Switched off (BRIDGE_EMBED=off). Only the keyword rule finds meeting talk."
+		case st.State == "error":
+			info.Health = "broken"
+		case st.Waiting > 0 || st.State != "ready":
+			info.Health = "ok"
+		default:
+			info.Health = "idle"
+		}
+		if st.Enabled && !st.Classifier.Ready && info.Note == "" {
+			info.Note = st.Classifier.Note
 		}
 		out = append(out, info)
 	}

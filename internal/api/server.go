@@ -33,6 +33,9 @@ type Server struct {
 	// meetingModelSlot in meeting_refresh.go.
 	meetingModel   *meetingModelSlot
 	hiddenUnlocker *HiddenUnlocker
+	// embedder gives messages vectors and keeps the meeting classifier, the
+	// scanner's second signal next to the keyword rule. See embed_worker.go.
+	embedder *EmbedWorker
 }
 
 // StartProfiler starts the background entity-profiling worker and daily refresh.
@@ -48,6 +51,7 @@ func (s *Server) StartProfiler() {
 	s.autoExtract.Start()
 	s.mediaUnderstanding.Start()
 	s.meetingScan.Start()
+	s.embedder.Start()
 	s.startDebugHousekeeping()
 }
 
@@ -73,6 +77,11 @@ func NewServer(store *db.Store, client *wa.Client, mediaDir string, port int, cf
 	s.meetingScan = newMeetingScanner(s)
 	s.meetingRefresh = newMeetingRefresher(s)
 	s.hiddenUnlocker = newHiddenUnlocker()
+	embedOn, embedDir := true, "store/models/multilingual-e5-small"
+	if cfg != nil {
+		embedOn, embedDir = cfg.EmbedEnabled, cfg.EmbedModelDir
+	}
+	s.embedder = newEmbedWorker(s, embedOn, embedDir)
 
 	// From here on, every model call is recorded. Set before any worker
 	// starts, so nothing is missed at boot.
@@ -210,6 +219,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v2/meetings/resync-circles", s.handleMeetingsResyncCircles)
 	s.mux.HandleFunc("/api/v2/meetings/refresh", s.handleMeetingRefresh)
 	s.mux.HandleFunc("/api/v2/meetings/", s.handleMeetingByID)
+
+	// Embedding filter (message vectors + meeting classifier)
+	s.mux.HandleFunc("/api/v2/embeddings/status", s.handleEmbeddingsStatus)
 
 	// Tasks (work items on top of WhatsApp content)
 	s.mux.HandleFunc("/api/v2/tasks", s.handleTasks)

@@ -694,6 +694,19 @@ CREATE TABLE IF NOT EXISTS meeting_scan_state (
     updated_at   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_meeting_scan_hits ON meeting_scan_state(hits DESC, last_run_at);
+
+-- message_embeddings: one vector per message, made by a small local model
+-- (see internal/embed). vec is float32 little-endian. A classifier scores the
+-- vectors to help the meeting scanner. Hidden chats never get a vector.
+CREATE TABLE IF NOT EXISTS message_embeddings (
+    message_id TEXT    NOT NULL,
+    chat_jid   TEXT    NOT NULL,
+    model      TEXT    NOT NULL,
+    vec        BLOB    NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (message_id, chat_jid)
+);
+CREATE INDEX IF NOT EXISTS idx_message_embeddings_chat ON message_embeddings(chat_jid);
 `
 
 // MigrateUsernameColumns adds username TEXT to contacts and group_participants

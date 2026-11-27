@@ -157,6 +157,7 @@ type HideClearResult struct {
 // out-of-band by the caller via sessions.mjs delete-for-chat.
 func (s *Store) HideChatAndClear(jid string) (HideClearResult, error) {
 	res := HideClearResult{HidePreview: s.HidePreviewFor(jid)}
+	twinForms := s.ChatTwinForms(jid) // read before the write transaction
 
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -204,6 +205,11 @@ func (s *Store) HideChatAndClear(jid string) (HideClearResult, error) {
 	if r, e := tx.Exec(`DELETE FROM media_understanding WHERE chat_jid = ?`, jid); e == nil {
 		n, _ := r.RowsAffected()
 		res.MediaRowsDeleted = int(n)
+	}
+	// 5b) Message vectors for this chat (the embedding filter), under both
+	//     JID forms (phone and LID).
+	for _, f := range twinForms {
+		tx.Exec(`DELETE FROM message_embeddings WHERE chat_jid = ?`, f)
 	}
 
 	// 6) Extraction watermark.
