@@ -46,9 +46,16 @@ func (s *Store) HiddenChatJIDs() map[string]bool {
 // "" if no message references that path. The media handler uses this to gate
 // downloads through the hidden-chats guard — without it, anyone with the URL
 // could fetch a file from a locked DM.
+//
+// Many messages (in many chats) can share one file. If any of them is in a
+// hidden chat, we return that hidden chat, so the guard still denies the file
+// when the caller is not unlocked.
 func (s *Store) ChatJIDForMediaPath(mediaPath string) string {
 	var jid string
-	s.DB.QueryRow(`SELECT chat_jid FROM messages WHERE media_path = ? LIMIT 1`, mediaPath).Scan(&jid)
+	s.DB.QueryRow(`SELECT m.chat_jid FROM messages m
+		LEFT JOIN hidden_chats h ON h.chat_jid = m.chat_jid
+		WHERE m.media_path = ?
+		ORDER BY (h.chat_jid IS NOT NULL) DESC LIMIT 1`, mediaPath).Scan(&jid)
 	return jid
 }
 

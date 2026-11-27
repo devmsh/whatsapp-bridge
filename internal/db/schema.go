@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS messages (
     media_caption     TEXT    NOT NULL DEFAULT '',
     media_filename    TEXT    NOT NULL DEFAULT '',
     thumbnail_path    TEXT    NOT NULL DEFAULT '',
+    media_sha256      TEXT    NOT NULL DEFAULT '',
     reply_to_id       TEXT    NOT NULL DEFAULT '',
     reply_to_sender   TEXT    NOT NULL DEFAULT '',
     reply_to_content  TEXT    NOT NULL DEFAULT '',

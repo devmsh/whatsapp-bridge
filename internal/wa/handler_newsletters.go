@@ -77,7 +77,7 @@ func handleNewsletterLiveUpdate(c *Client, evt *events.NewsletterLiveUpdate) {
 			MessageType: msg.Type,
 			Content:     extractContent(msg.Message),
 		}
-		mediaInfo := DownloadMedia(c.WA, msg.Message, msg.MessageID, c.MediaDir, c.MediaPolicy(), c.Log)
+		mediaInfo := DownloadMedia(c.WA, msg.Message, msg.MessageID, c.MediaDir, c.MediaPolicy(), c.Store, c.Log)
 		if mediaInfo != nil {
 			rec.MediaType = mediaInfo.Type
 			rec.MediaPath = mediaInfo.Path
@@ -85,6 +85,7 @@ func handleNewsletterLiveUpdate(c *Client, evt *events.NewsletterLiveUpdate) {
 			rec.MediaSize = mediaInfo.Size
 			rec.MediaCaption = mediaInfo.Caption
 			rec.MediaFilename = mediaInfo.Filename
+			rec.MediaSHA256 = mediaInfo.SHA256
 			if rec.Content == "" {
 				rec.Content = ContentFromMedia(mediaInfo)
 			}
