@@ -129,8 +129,12 @@ func RunMeetings(ctx context.Context, d MeetingDeps, spec RunSpec, progress func
 	// A chat nobody has scanned before starts a week ago, not at its first
 	// message. Only when the caller gave no Since of its own — a deliberate
 	// backfill says how far back it wants to go and means it.
+	// skippedTo is set when the floor below moves the start forward: the
+	// messages before it are skipped on purpose, so they count as read.
+	var skippedTo int64
 	if bounded := firstLookFloor(spec.Since, since, time.Now().Unix()); bounded != since {
 		since = bounded
+		skippedTo = bounded
 		say("first run on this chat — reading the last 7 days only")
 	}
 
@@ -140,6 +144,11 @@ func RunMeetings(ctx context.Context, d MeetingDeps, spec RunSpec, progress func
 	}
 	if len(lines) == 0 {
 		say("nothing new since the last meetings run")
+		// Report the floor as read. Without this, a chat whose only meeting
+		// talk is older than the floor kept its hits, was picked on every
+		// tick, and read nothing each time (seen 2026-11-27: one chat, a run
+		// every 10 minutes, blocking every other chat).
+		res.LastMsgTS = skippedTo
 		return res, nil
 	}
 	res.LastMsgTS = lines[len(lines)-1].TS
