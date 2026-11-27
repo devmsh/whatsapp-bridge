@@ -116,12 +116,25 @@ func TestDirectChatOfTheCircleCanCloseATask(t *testing.T) {
 
 	task, err := st.CreateTask(&db.Task{
 		Title: "جهز العقد", OriginChatJID: group, OriginMessageID: "REQ",
-		ReviewStatus: db.ReviewAccepted,
+		AssigneeJID: saraJID, ReviewStatus: db.ReviewAccepted,
 	})
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
 	st.AddTaskCircle(task.ID, circle.ID)
+
+	// Sami is in the circle too, but it is not his task: his DM must not
+	// see it.
+	st.AddCircleMember(circle.ID, "contact", samiJID)
+	st.StoreChat(&db.Chat{JID: samiJID, Name: "Sami Nasser"})
+	storeMsg(t, st, db.Message{ID: "SAMIDONE", ChatJID: samiJID, Sender: samiJID,
+		Content: "خلصت", Timestamp: now + 300})
+	other := &fakeModel{completions: []extract.ProposedCompletion{{
+		TaskID: task.ID, EvidenceID: "#SAMIDONE", Evidence: "خلصت", Confidence: 0.95,
+	}}}
+	if r := run(t, st, other, samiJID, now, false); r.Completions != 0 {
+		t.Fatalf("another member's DM closed the task (%d completions)", r.Completions)
+	}
 
 	storeMsg(t, st, db.Message{
 		ID: "DMDONE", ChatJID: dm, Sender: saraJID,

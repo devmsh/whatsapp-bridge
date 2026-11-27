@@ -675,8 +675,11 @@ func contactName(store *db.Store, jid string) string {
 
 // openTasks are the tasks a chat may report done. A task is watched in:
 //   - the chat it started in;
-//   - every chat of a circle it is filed under, groups AND direct chats:
-//     work asked for in the team group is often reported done in a DM;
+//   - every group of a circle it is filed under;
+//   - the direct chat of its owner, when that person is in the task's
+//     circle: work asked for in the team group is often reported done in a
+//     DM. Only the owner's own DM: a circle can hold hundreds of contacts,
+//     and each of them seeing every task would be noise and cost;
 //   - every chat it already has a message in (an update or a forward), so
 //     work that moved to another chat can be closed there too.
 func openTasks(store *db.Store, chatJID string) []OpenTask {
@@ -689,7 +692,10 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 		WHERE t.status != 'done' AND t.review_status != 'rejected'
 		  AND (t.origin_chat_jid = ?1
 		       OR tc.circle_id IN (SELECT circle_id FROM circle_members
-		                            WHERE member_type IN ('group','contact') AND member_ref = ?1)
+		                            WHERE member_type = 'group' AND member_ref = ?1)
+		       OR (t.assignee_jid = ?1
+		           AND tc.circle_id IN (SELECT circle_id FROM circle_members
+		                                 WHERE member_type = 'contact' AND member_ref = ?1))
 		       OR t.id IN (SELECT task_id FROM task_messages WHERE chat_jid = ?1))
 		ORDER BY t.updated_at DESC
 		LIMIT 60`, chatJID)
