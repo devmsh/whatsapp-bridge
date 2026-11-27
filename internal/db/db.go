@@ -81,7 +81,13 @@ func NewStore(path string) (*Store, error) {
 		// after the meetings table shipped, so existing databases need it bolted
 		// on the same way location_url was above.
 		`ALTER TABLE meetings ADD COLUMN checked_ts INTEGER NOT NULL DEFAULT 0`,
+		// media_sha256 is the hex SHA-256 of the media file (WhatsApp sends it
+		// as FileSHA256). Many messages can share one file on disk: when a file
+		// with the same hash is already saved, a new message points to it and
+		// we do not download it again.
+		`ALTER TABLE messages ADD COLUMN media_sha256 TEXT NOT NULL DEFAULT ''`,
 		// Indexes after the columns they depend on exist (so re-runs are safe).
+		`CREATE INDEX IF NOT EXISTS idx_messages_media_sha256 ON messages(media_sha256) WHERE media_sha256 != ''`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_review ON tasks(review_status)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_mu_refined ON media_understanding(kind, refined, status)`,

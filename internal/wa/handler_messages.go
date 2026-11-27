@@ -87,7 +87,7 @@ func handleMessage(c *Client, evt *events.Message) {
 	extractContextFields(msg, rec)
 
 	// Handle media (image, video, audio, document, sticker)
-	mediaInfo := DownloadMedia(c.WA, msg, info.ID, c.MediaDir, c.MediaPolicy(), c.Log)
+	mediaInfo := DownloadMedia(c.WA, msg, info.ID, c.MediaDir, c.MediaPolicy(), c.Store, c.Log)
 	if mediaInfo != nil {
 		rec.MediaType = mediaInfo.Type
 		rec.MediaPath = mediaInfo.Path
@@ -96,6 +96,7 @@ func handleMessage(c *Client, evt *events.Message) {
 		rec.MediaCaption = mediaInfo.Caption
 		rec.MediaFilename = mediaInfo.Filename
 		rec.ThumbnailPath = mediaInfo.ThumbnailPath
+		rec.MediaSHA256 = mediaInfo.SHA256
 		if rec.Content == "" {
 			rec.Content = ContentFromMedia(mediaInfo)
 		}

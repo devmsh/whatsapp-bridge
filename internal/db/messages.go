@@ -53,6 +53,11 @@ type Message struct {
 	// AI-derived (media_understanding):
 	Transcript       string `json:"transcript,omitempty"`        // voice note text
 	MediaDescription string `json:"media_description,omitempty"` // image caption
+
+	// MediaSHA256 is the hex hash of the media file. It is written on insert
+	// only (the message SELECTs do not read it). Messages with the same hash
+	// share one file on disk.
+	MediaSHA256 string `json:"-"`
 }
 
 // AttachMediaUnderstanding fills Transcript and MediaDescription on the
@@ -107,8 +112,9 @@ func (s *Store) StoreMessage(m *Message) error {
 		media_type, media_path, media_mime, media_size, media_caption, media_filename, thumbnail_path,
 		reply_to_id, reply_to_sender, reply_to_content, mentions,
 		latitude, longitude, location_name, location_address,
-		vcard_name, vcard_data, poll_id, sticker_pack, broadcast_list_jid
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		vcard_name, vcard_data, poll_id, sticker_pack, broadcast_list_jid,
+		media_sha256
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		m.ID, m.ChatJID, m.Sender, m.SenderName, m.PushName, m.Content, m.Timestamp,
 		m.IsFromMe, m.IsGroup, m.MessageType, m.DeviceID,
 		m.IsEphemeral, m.IsViewOnce, m.IsForwarded, m.ForwardScore,
@@ -118,6 +124,7 @@ func (s *Store) StoreMessage(m *Message) error {
 		m.ReplyToID, m.ReplyToSender, m.ReplyToContent, m.Mentions,
 		m.Latitude, m.Longitude, m.LocationName, m.LocationAddress,
 		m.VCardName, m.VCardData, m.PollID, m.StickerPack, m.BroadcastListJID,
+		m.MediaSHA256,
 	)
 	return err
 }
