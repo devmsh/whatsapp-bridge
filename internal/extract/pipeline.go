@@ -3,6 +3,7 @@ package extract
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"whatsapp-bridge-v2/internal/db"
@@ -34,14 +35,20 @@ type RunSpec struct {
 }
 
 type Result struct {
-	Chunks      int
-	Skipped     int
+	Chunks  int
+	Skipped int
+	// Proposed, Verified and Rejected count THEMES: proposed by the model,
+	// kept, and dropped. Rejections counts the reasons, per item.
 	Proposed    int
 	Verified    int
 	Rejected    int
 	Completions int
-	// Tasks are what was written, so a caller can report them without a second
-	// query. Empty on a dry run.
+	// NewThemes and Attached split Verified: a theme that became a new task,
+	// and one whose items were added to an open task.
+	NewThemes int
+	Attached  int
+	// Tasks are the new tasks written, so a caller can report them without a
+	// second query. Empty on a dry run.
 	Tasks []db.Task
 	// Rejections says why things were dropped, keyed by reason.
 	Rejections map[RejectReason]int
@@ -59,10 +66,17 @@ type Result struct {
 	LastError string
 }
 
-// Outcome is one proposal and the decision made about it.
+// Outcome is one proposed ITEM and the decision made about it. Title is the
+// theme's title; ItemText is the item itself.
 type Outcome struct {
 	ChunkIndex int
 	Title      string
+	ItemText   string
+	// ThemeID says which theme a kept item ended in: a task id, or on a dry
+	// run a negative number that stands for a theme made in this run.
+	ThemeID int64
+	// Direction is the one code confirmed: on_me or asked_by_me.
+	Direction  string
 	EvidenceID string
 	// Evidence is the quote the model gave. Kept so the evaluation command can
 	// re-check it against the raw message, by a path that does not run Verify.
@@ -89,7 +103,8 @@ const forwardWindow = 7 * 24 * 3600
 // again" rather than a fresh ask.
 const dedupeWindow = 14 * 24 * 3600
 
-// Run extracts tasks from one chat.
+// Run extracts themes from one chat: a few bigger pieces of work, each with
+// its grouped items, and only work on me or asked by me.
 func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Result, error) {
 	res := Result{Rejections: map[RejectReason]int{}}
 	say := func(format string, args ...any) {
@@ -138,7 +153,6 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 			origins[t.OriginMessageID] = true
 		}
 	}
-	circleIDs := chatCircles(d.Store, spec.ChatJID)
 
 	chunks := Split(lines, spec.ChatJID, DefaultChunkOptions(d.Loc))
 	res.Chunks = len(chunks)
@@ -152,15 +166,24 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		RunID: spec.RunID, Service: "tasks", ChatJID: spec.ChatJID,
 	})
 
-	// A message carried into the next chunk as context can now produce a task,
-	// which means the same message can be reported twice in one run. The
-	// database catches that between runs; within a run nothing is written yet
-	// on a dry run, so the guard has to live here too.
+	// A message carried into the next chunk as context can now produce an
+	// item, so the same message can be reported twice in one run. The
+	// database catches that between runs; within a run nothing is written on
+	// a dry run, so the guard has to live here too.
 	seen := map[string]bool{}
-	// And the same piece of work is often asked for twice in different
-	// messages — "the map needs changing" on Monday, and again in Tuesday's
-	// list. Titles catch what message ids cannot.
-	var titles []string
+
+	// The themes the model may add to: the chat's open ones, and every theme
+	// this run makes, so the next chunk can grow it instead of starting a
+	// second one.
+	known := openThemes(d.Store, spec.ChatJID)
+	me := LoadSelf(d.Store)
+	replyFromMe := func(msgID string) bool {
+		var v int
+		d.Store.DB.QueryRow(`SELECT COALESCE(is_from_me,0) FROM messages
+			WHERE id = ? AND chat_jid = ?`, msgID, spec.ChatJID).Scan(&v)
+		return v == 1
+	}
+	dryID := int64(0)
 
 	for _, chunk := range chunks {
 		if err := ctx.Err(); err != nil {
@@ -182,10 +205,16 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 			continue
 		}
 
+		given := map[int64]bool{}
+		for _, t := range known {
+			given[t.ID] = true
+		}
+
 		started := time.Now()
 		out, err := d.Extractor.Extract(ctx, ExtractInput{
 			Chunk: chunk, Roster: people, OwnName: ownName,
 			ChatName: chatName, IsGroup: isGroup,
+			OpenThemes: append([]OpenTheme{}, known...),
 		})
 		if err != nil {
 			// One bad chunk must not cost the whole run, and the watermark has
@@ -200,129 +229,249 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		verified, rejected := 0, 0
 		// Survivors of every code check, held back for the second opinion.
 		type survivor struct {
-			p        ProposedTask
-			v        Verified
-			ownerJID string
-			dueAt    int64
-			fwdChat  string
-			fwdMsg   string
+			th       KeptTheme
+			pending  []Outcome
+			proposal ProposedTask
 		}
 		var survivors []survivor
-		for _, p := range out.Tasks {
+
+		for _, p := range out.Themes {
 			res.Proposed++
-			v, reason, ok := Verify(chunk, p)
-			if !ok {
+			title := strings.TrimSpace(p.Title)
+
+			drop := func(base Outcome, q ProposedTask, reason RejectReason) {
+				res.Rejections[reason]++
+				base.Reason = reason
+				res.Outcomes = append(res.Outcomes, base)
+				if !d.DryRun {
+					RecordRejection(d.Store, meta, q, reason)
+				}
+			}
+
+			// Which theme the items go to. Only an id we gave counts; any
+			// other id is treated as a new theme, never as a random task.
+			attach := int64(0)
+			if p.ThemeID != 0 {
+				if given[p.ThemeID] {
+					attach = p.ThemeID
+				} else {
+					res.Rejections[RejectUnknownTheme]++
+				}
+			}
+			if attach == 0 && title != "" {
+				attach = similarTheme(known, title)
+			}
+
+			var items []Verified
+			var dirs []string
+			var pending []Outcome
+			for _, it := range p.Items {
+				text := strings.TrimSpace(it.Text)
+				if text == "" {
+					text = title
+				}
+				q := ProposedTask{
+					Title: text, OwnerText: p.OwnerText, EvidenceID: it.EvidenceID,
+					Evidence: it.Evidence, DueText: p.DueText,
+					PriorityHint: p.PriorityHint, Confidence: p.Confidence,
+				}
+				base := Outcome{
+					ChunkIndex: chunk.Index, Title: title, ItemText: text,
+					EvidenceID: trimHash(it.EvidenceID), Evidence: it.Evidence,
+					Confidence: p.Confidence,
+				}
+				if title == "" || len([]rune(title)) > 140 {
+					drop(base, q, RejectEmptyTitle)
+					continue
+				}
+				v, reason, ok := Verify(chunk, q)
+				if !ok {
+					drop(base, q, reason)
+					continue
+				}
+				base.EvidenceID = v.Line.MessageID
+				if seen[v.Line.MessageID] || itemTaken(d.Store, spec.ChatJID, v.Line.MessageID) {
+					// This very message is already an item somewhere — in
+					// this run, in an open theme, or in one the user rejected.
+					res.Rejections["duplicate"]++
+					base.Reason = "duplicate"
+					res.Outcomes = append(res.Outcomes, base)
+					continue
+				}
+				dir := Direction(v.Line, chunk.Lines, me, isGroup, p.Direction,
+					p.OwnerText, replyFromMe)
+				if dir == "" {
+					drop(base, q, RejectNotMine)
+					continue
+				}
+				seen[v.Line.MessageID] = true
+				base.Direction = dir
+				items = append(items, v)
+				dirs = append(dirs, dir)
+				pending = append(pending, base)
+			}
+			if len(items) == 0 {
+				// No item code could confirm. The whole theme goes.
 				rejected++
 				res.Rejected++
-				res.Rejections[reason]++
-				res.Outcomes = append(res.Outcomes, Outcome{
-					ChunkIndex: chunk.Index, Title: p.Title, EvidenceID: trimHash(p.EvidenceID),
-					Evidence: p.Evidence, Confidence: p.Confidence, Reason: reason,
-				})
-				if !d.DryRun {
-					RecordRejection(d.Store, meta, p, reason)
+				continue
+			}
+
+			// The theme's direction: the model's, when an item confirms it;
+			// otherwise what the first good item says.
+			dir := dirs[0]
+			for _, x := range dirs {
+				if x == p.Direction {
+					dir = x
+					break
 				}
-				continue
 			}
-
-			if sameWorkAlready(titles, v.Task.Title) {
-				res.Rejections["same_work"]++
-				res.Outcomes = append(res.Outcomes, Outcome{
-					ChunkIndex: chunk.Index, Title: p.Title, EvidenceID: v.Line.MessageID,
-					Evidence: p.Evidence, Confidence: p.Confidence, Reason: "same_work",
-				})
-				continue
-			}
-			if seen[v.Line.MessageID] {
-				res.Rejections["duplicate"]++
-				res.Outcomes = append(res.Outcomes, Outcome{
-					ChunkIndex: chunk.Index, Title: p.Title, EvidenceID: v.Line.MessageID,
-					Evidence: p.Evidence, Confidence: p.Confidence, Reason: "duplicate",
-				})
-				continue
-			}
-
-			existingID, action := FindExisting(d.Store, circleIDs, v, spec.ChatJID, dedupeWindow)
-			switch action {
-			case ActionSkip:
-				// This very message already produced a task, or one that was
-				// rejected. Either way the answer is already known.
-				res.Rejections["duplicate"]++
-				res.Outcomes = append(res.Outcomes, Outcome{
-					ChunkIndex: chunk.Index, Title: p.Title, EvidenceID: v.Line.MessageID,
-					Evidence: p.Evidence, Confidence: p.Confidence, Reason: "duplicate",
-				})
-				continue
-			case ActionAttach:
-				if !d.DryRun {
-					_ = d.Store.LinkTaskMessage(existingID, spec.ChatJID, v.Line.MessageID, "comment")
+			first := items[0]
+			for i := range items {
+				if dirs[i] == dir {
+					first = items[i]
+					break
 				}
-				res.Rejections["same_work"]++
-				res.Outcomes = append(res.Outcomes, Outcome{
-					ChunkIndex: chunk.Index, Title: p.Title, EvidenceID: v.Line.MessageID,
-					Evidence: p.Evidence, Confidence: p.Confidence, Reason: "same_work",
-				})
-				continue
 			}
 
-			ownerJID, _ := ResolveOwner(v, people)
-			dueAt := ResolveDue(v.Task.DueText, v.Line.TS, d.Loc)
-			fwdChat, fwdMsg := ForwardedOrigin(d.Store, v.Line, spec.ChatJID, forwardWindow)
+			owner, creator := "", ""
+			if dir == DirAskedByMe {
+				owner, _ = ResolveOwner(first, people)
+				if me.Is(owner) {
+					// "I'll do it" written by me: the work is mine after all.
+					dir = DirOnMe
+				} else if owner == "" && !isGroup {
+					// In a one-to-one chat there is only one other person.
+					for _, pp := range people {
+						if !me.Is(pp.JID) {
+							owner = pp.JID
+							break
+						}
+					}
+				}
+				creator = me.JID
+			}
+			if dir == DirOnMe {
+				owner = me.JID
+				creator = first.Line.SenderJID
+				if first.Line.FromMe || creator == "" {
+					creator = me.JID
+				}
+			}
+			for i := range pending {
+				pending[i].Direction = dirs[i]
+			}
 
-			seen[v.Line.MessageID] = true
-			titles = append(titles, v.Task.Title)
-			survivors = append(survivors, survivor{p, v, ownerJID, dueAt, fwdChat, fwdMsg})
+			fwd := map[string][2]string{}
+			for _, v := range items {
+				if c, m := ForwardedOrigin(d.Store, v.Line, spec.ChatJID, forwardWindow); c != "" {
+					fwd[v.Line.MessageID] = [2]string{c, m}
+				}
+			}
+			dueAt := ResolveDue(p.DueText, first.Line.TS, d.Loc)
+			for i := range pending {
+				pending[i].OwnerJID = owner
+				pending[i].DueAt = dueAt
+				pending[i].Resolvable = len(items[i].Line.Mentions) > 0 || items[i].Line.ReplyTo != ""
+			}
+
+			survivors = append(survivors, survivor{
+				th: KeptTheme{
+					AttachTo: attach, Title: title, Direction: dir,
+					Priority: p.PriorityHint, Confidence: p.Confidence,
+					Items: items, OwnerJID: owner, CreatorJID: creator,
+					DueAt: dueAt, DueText: p.DueText, Forwards: fwd,
+				},
+				pending: pending,
+				proposal: ProposedTask{
+					Title: title, OwnerText: p.OwnerText,
+					EvidenceID: first.Line.MessageID, Evidence: first.Task.Evidence,
+				},
+			})
 		}
 
 		// The second opinion. Code has checked everything code can check; what
-		// is left is the judgement call of whether these are really work.
-		items := make([]JudgeItem, 0, len(survivors))
+		// is left is the judgement call: is this worth a reminder in a week?
+		jitems := make([]JudgeItem, 0, len(survivors))
 		for _, sv := range survivors {
-			items = append(items, JudgeItem{
-				Title: sv.v.Task.Title, Evidence: sv.v.Task.Evidence,
-				EvidenceID: sv.v.Line.MessageID,
+			texts := make([]string, 0, len(sv.th.Items))
+			for _, v := range sv.th.Items {
+				texts = append(texts, v.Task.Title)
+			}
+			jitems = append(jitems, JudgeItem{
+				Title: sv.th.Title, Evidence: sv.th.Items[0].Task.Evidence,
+				EvidenceID: sv.th.Items[0].Line.MessageID,
+				Items: texts, Direction: sv.th.Direction,
 			})
 		}
-		keep := judgeItems(ctx, d, chunk, items, say)
+		keep := judgeItems(ctx, d, chunk, jitems, say)
 
 		for i, sv := range survivors {
 			if !keep[i] {
 				rejected++
 				res.Rejected++
 				res.Rejections[RejectNotWork]++
-				res.Outcomes = append(res.Outcomes, Outcome{
-					ChunkIndex: chunk.Index, Title: sv.v.Task.Title,
-					EvidenceID: sv.v.Line.MessageID, Evidence: sv.v.Task.Evidence,
-					Confidence: sv.p.Confidence, Reason: RejectNotWork,
-				})
+				for _, o := range sv.pending {
+					o.Reason = RejectNotWork
+					res.Outcomes = append(res.Outcomes, o)
+				}
 				if !d.DryRun {
-					RecordRejection(d.Store, meta, sv.p, RejectNotWork)
+					RecordRejection(d.Store, meta, sv.proposal, RejectNotWork)
+				}
+				// Free the messages again: a later chunk may still use them.
+				for _, v := range sv.th.Items {
+					delete(seen, v.Line.MessageID)
 				}
 				continue
 			}
+
+			texts := make([]string, 0, len(sv.th.Items))
+			for _, v := range sv.th.Items {
+				texts = append(texts, v.Task.Title)
+			}
+			themeID := sv.th.AttachTo
+			if themeID != 0 {
+				if !d.DryRun {
+					if _, err := AppendToTheme(d.Store, meta, sv.th); err != nil {
+						say("could not add to theme %d: %v", themeID, err)
+						continue
+					}
+				}
+				for k := range known {
+					if known[k].ID == themeID {
+						known[k].Items = append(known[k].Items, texts...)
+					}
+				}
+				res.Attached++
+			} else {
+				if d.DryRun {
+					dryID--
+					themeID = dryID
+				} else {
+					task, err := PersistTheme(d.Store, meta, sv.th)
+					if err != nil {
+						say("could not save %q: %v", sv.th.Title, err)
+						continue
+					}
+					themeID = task.ID
+					res.Tasks = append(res.Tasks, *task)
+				}
+				known = append(known, OpenTheme{ID: themeID, Title: sv.th.Title, Items: texts})
+				res.NewThemes++
+			}
 			verified++
 			res.Verified++
-			res.Outcomes = append(res.Outcomes, Outcome{
-				ChunkIndex: chunk.Index, Title: sv.v.Task.Title, EvidenceID: sv.v.Line.MessageID,
-				Evidence: sv.v.Task.Evidence, Confidence: sv.p.Confidence, Kept: true,
-				OwnerJID: sv.ownerJID, DueAt: sv.dueAt,
-				Resolvable: len(sv.v.Line.Mentions) > 0 || sv.v.Line.ReplyTo != "",
-			})
-			if d.DryRun {
-				continue
+			for _, o := range sv.pending {
+				o.Kept = true
+				o.ThemeID = themeID
+				res.Outcomes = append(res.Outcomes, o)
 			}
-			task, err := Persist(d.Store, meta, sv.v, sv.ownerJID, sv.dueAt, sv.fwdChat, sv.fwdMsg)
-			if err != nil {
-				say("could not save %q: %v", sv.p.Title, err)
-				continue
-			}
-			res.Tasks = append(res.Tasks, *task)
 		}
 		if !d.DryRun {
 			RecordCall(d.Store, meta, "extract", chunk, time.Since(started),
-				len(out.Tasks), verified, rejected)
+				len(out.Themes), verified, rejected)
 		}
-		say("chunk %d: %d proposed, %d kept", chunk.Index, len(out.Tasks), verified)
+		say("chunk %d: %d theme(s) proposed, %d kept", chunk.Index, len(out.Themes), verified)
 
 		// Ask about completions only when there is something open to complete
 		// and the cheap rule did not already settle it.
@@ -441,23 +590,6 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 	return out
 }
 
-func chatCircles(store *db.Store, chatJID string) []int64 {
-	rows, err := store.DB.Query(`SELECT circle_id FROM circle_members
-		WHERE member_type = 'group' AND member_ref = ?`, chatJID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
 func chatDisplayName(store *db.Store, chatJID string) string {
 	var name string
 	store.DB.QueryRow(`
@@ -473,13 +605,63 @@ func chatDisplayName(store *db.Store, chatJID string) string {
 // The same number the evaluation command uses to match a proposal to a label.
 const sameWorkTitle = 0.6
 
-func sameWorkAlready(titles []string, title string) bool {
-	for _, t := range titles {
-		if TitleSimilarity(t, title) >= sameWorkTitle {
-			return true
+// similarTheme finds a known theme with nearly the same title, so a model
+// that forgot to give the theme_id still grows the theme instead of making a
+// second one. 0 when there is none.
+func similarTheme(known []OpenTheme, title string) int64 {
+	best, bestScore := int64(0), 0.0
+	for _, t := range known {
+		if s := TitleSimilarity(t.Title, title); s >= sameWorkTitle && s > bestScore {
+			best, bestScore = t.ID, s
 		}
 	}
-	return false
+	return best
+}
+
+// openThemes lists the open themes the model may add to: this chat's, and
+// those of the circles this chat is in. Rejected ones are left out — the
+// user said no to them.
+func openThemes(store *db.Store, chatJID string) []OpenTheme {
+	rows, err := store.DB.Query(`
+		SELECT DISTINCT t.id, t.title, COALESCE(t.description,'')
+		FROM tasks t
+		LEFT JOIN task_circles tc ON tc.task_id = t.id
+		WHERE t.status NOT IN ('done','cancelled') AND t.review_status != 'rejected'
+		  AND t.parent_id IS NULL
+		  AND (t.origin_chat_jid = ?1
+		       OR tc.circle_id IN (SELECT circle_id FROM circle_members
+		                            WHERE member_type = 'group' AND member_ref = ?1))
+		ORDER BY t.updated_at DESC
+		LIMIT 30`, chatJID)
+	if err != nil {
+		return []OpenTheme{}
+	}
+	defer rows.Close()
+	out := []OpenTheme{}
+	for rows.Next() {
+		var t OpenTheme
+		var desc string
+		if rows.Scan(&t.ID, &t.Title, &desc) == nil {
+			t.Items = ItemLines(desc)
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// itemTaken says this message is already behind a task: as its origin or as
+// one of its items. Rejected tasks keep their links, so a "no" sticks.
+func itemTaken(store *db.Store, chatJID, msgID string) bool {
+	var n int
+	store.DB.QueryRow(`SELECT COUNT(*) FROM task_messages
+		WHERE chat_jid = ? AND message_id = ? AND role IN ('origin', ?)`,
+		chatJID, msgID, RoleEvidence).Scan(&n)
+	if n > 0 {
+		return true
+	}
+	store.DB.QueryRow(`SELECT COUNT(*) FROM tasks
+		WHERE origin_chat_jid = ? AND origin_message_id = ?`, chatJID, msgID).Scan(&n)
+	return n > 0
 }
 
 // judgeItems asks the model whether each surviving proposal is really work,

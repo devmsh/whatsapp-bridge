@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"strings"
 	"time"
 
 	"whatsapp-bridge-v2/internal/db"
@@ -19,56 +20,170 @@ type RunMeta struct {
 	ChatJID string
 }
 
-// Persist writes one verified task, its links and its circles.
+// RoleEvidence links a theme to the message behind one of its items.
+const RoleEvidence = "evidence"
+
+// KeptTheme is a theme that passed every check, ready to write.
+type KeptTheme struct {
+	// AttachTo is the open task to add the items to; 0 makes a new task.
+	AttachTo   int64
+	Title      string
+	Direction  string
+	Priority   string
+	Confidence float64
+	// Items are the verified items. Item text is in Task.Title, the message
+	// in Line.
+	Items      []Verified
+	OwnerJID   string
+	CreatorJID string
+	DueAt      int64
+	DueText    string
+	// Forwards maps an item message id to where it was first seen.
+	Forwards map[string][2]string
+}
+
+// PersistTheme writes one new theme as ONE task, and links every item's
+// message to it.
 //
 // Circles are inherited, never chosen: a task takes the circles of the chat it
 // came from and of the person who has to do it. The same rule meetings use —
 // you already filed the group, so the work in it is filed too.
-func Persist(store *db.Store, meta RunMeta, v Verified, ownerJID string, dueAt int64,
-	forwardChat, forwardMsg string) (*db.Task, error) {
-
+func PersistTheme(store *db.Store, meta RunMeta, th KeptTheme) (*db.Task, error) {
+	first := th.Items[0]
 	t := &db.Task{
-		Title:           v.Task.Title,
-		Description:     describe(v, dueAt),
-		Priority:        priority(v.Task.PriorityHint),
-		AssigneeJID:     ownerJID,
-		CreatorJID:      v.Line.SenderJID,
-		DueAt:           dueAt,
+		Title:           th.Title,
+		Description:     describeTheme(th),
+		Priority:        priority(th.Priority),
+		AssigneeJID:     th.OwnerJID,
+		CreatorJID:      th.CreatorJID,
+		DueAt:           th.DueAt,
 		OriginChatJID:   meta.ChatJID,
-		OriginMessageID: v.Line.MessageID,
+		OriginMessageID: first.Line.MessageID,
 		ReviewStatus:    db.ReviewPending,
-		Evidence:        v.Task.Evidence,
+		Evidence:        first.Task.Evidence,
 		Engine:          meta.Engine,
-		Confidence:      v.Task.Confidence,
+		Confidence:      th.Confidence,
 	}
+	// CreateTask links the first message as the origin, which is what the
+	// reviewer clicks to see the conversation.
 	created, err := store.CreateTask(t)
 	if err != nil {
 		return nil, err
 	}
-
-	// The origin link is what the reviewer clicks to see the conversation.
-	_ = store.LinkTaskMessage(created.ID, meta.ChatJID, v.Line.MessageID, "origin")
-
-	// A forwarded instruction is one piece of work seen twice. Linking the
-	// earlier copy keeps both routes to it without making a second task.
-	if forwardChat != "" && forwardMsg != "" {
-		_ = store.LinkTaskMessage(created.ID, forwardChat, forwardMsg, "related")
-	}
-
-	for _, id := range inheritedCircles(store, meta.ChatJID, ownerJID) {
+	linkItems(store, meta, created.ID, th)
+	for _, id := range inheritedCircles(store, meta.ChatJID, th.OwnerJID) {
 		_ = store.AddTaskCircle(created.ID, id)
 	}
 	return created, nil
 }
 
-// describe keeps what could not be turned into a field: the timing words when
-// they named no date, so "بعد السفر" is still on the task even though no due
-// date could be computed from it.
-func describe(v Verified, dueAt int64) string {
-	if v.Task.DueText != "" && dueAt == 0 {
-		return "Timing as discussed: " + v.Task.DueText
+// AppendToTheme adds new items to an open theme. An item whose message is
+// already linked to the task is skipped. Review status is left as it is.
+//
+// Returns how many items were really added.
+func AppendToTheme(store *db.Store, meta RunMeta, th KeptTheme) (int, error) {
+	task, err := store.GetTask(th.AttachTo)
+	if err != nil {
+		return 0, err
 	}
-	return ""
+	if task == nil {
+		return 0, nil
+	}
+	linked := map[string]bool{}
+	links, _ := store.GetTaskMessages(task.ID)
+	for _, l := range links {
+		linked[l.ChatJID+"|"+l.MessageID] = true
+	}
+	var fresh []Verified
+	for _, v := range th.Items {
+		if !linked[meta.ChatJID+"|"+v.Line.MessageID] {
+			fresh = append(fresh, v)
+		}
+	}
+	if len(fresh) == 0 {
+		return 0, nil
+	}
+	texts := make([]string, 0, len(fresh))
+	for _, v := range fresh {
+		texts = append(texts, v.Task.Title)
+	}
+	task.Description = AppendItemLines(task.Description, texts)
+	// UpdateTask also moves updated_at, so the theme reads as recent again.
+	if err := store.UpdateTask(task); err != nil {
+		return 0, err
+	}
+	th.Items = fresh
+	linkItems(store, meta, task.ID, th)
+	return len(fresh), nil
+}
+
+func linkItems(store *db.Store, meta RunMeta, taskID int64, th KeptTheme) {
+	for _, v := range th.Items {
+		_ = store.LinkTaskMessage(taskID, meta.ChatJID, v.Line.MessageID, RoleEvidence)
+		// A forwarded instruction is one piece of work seen twice. Linking the
+		// earlier copy keeps both routes to it without making a second task.
+		if f, ok := th.Forwards[v.Line.MessageID]; ok && f[0] != "" && f[1] != "" {
+			_ = store.LinkTaskMessage(taskID, f[0], f[1], "related")
+		}
+	}
+}
+
+// describeTheme writes the items as lines "- text", and keeps the timing words
+// when they named no date, so "بعد السفر" is still on the task.
+func describeTheme(th KeptTheme) string {
+	texts := make([]string, 0, len(th.Items))
+	for _, v := range th.Items {
+		texts = append(texts, v.Task.Title)
+	}
+	out := AppendItemLines("", texts)
+	if th.DueText != "" && th.DueAt == 0 {
+		out += "\n\nTiming as discussed: " + th.DueText
+	}
+	return out
+}
+
+// ItemLines reads the items back out of a description: every line "- text".
+func ItemLines(desc string) []string {
+	out := []string{}
+	for _, l := range strings.Split(desc, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "- ") {
+			out = append(out, strings.TrimSpace(l[2:]))
+		}
+	}
+	return out
+}
+
+// AppendItemLines adds item lines after the last existing item line, so any
+// other text (timing, the user's own notes) stays where it was.
+func AppendItemLines(desc string, items []string) string {
+	add := make([]string, 0, len(items))
+	for _, it := range items {
+		it = strings.TrimSpace(strings.ReplaceAll(it, "\n", " "))
+		if it != "" {
+			add = append(add, "- "+it)
+		}
+	}
+	if len(add) == 0 {
+		return desc
+	}
+	if strings.TrimSpace(desc) == "" {
+		return strings.Join(add, "\n")
+	}
+	lines := strings.Split(desc, "\n")
+	last := -1
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "- ") {
+			last = i
+		}
+	}
+	if last < 0 {
+		return strings.Join(add, "\n") + "\n\n" + desc
+	}
+	out := append([]string{}, lines[:last+1]...)
+	out = append(out, add...)
+	out = append(out, lines[last+1:]...)
+	return strings.Join(out, "\n")
 }
 
 func priority(hint string) string {
