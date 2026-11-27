@@ -139,6 +139,12 @@ type OpenTask struct {
 	// about this task. When one message belongs to two tasks, a reply to it
 	// is not enough to tell which one is done.
 	MessageIDs []string
+	// AssigneeJID is who must do the work; OwnerIsMe says that is me.
+	// AskedAt is when the task was asked (0 when not known). Code uses them
+	// to refuse a sent file that came before the ask, or from someone else.
+	AssigneeJID string
+	OwnerIsMe   bool
+	AskedAt     int64
 }
 
 // ProposedCompletion is the model saying "this message reports that task done".

@@ -190,7 +190,9 @@ write "done": sending the file is the news. Count a delivery only when:
 A file that may be something else, a file sent by another person, a file
 sent with words that say the work is not finished yet ("first draft, still
 working on it"), or a file whose name says nothing about the task, is NOT a
-completion. Use the file message as evidence_id and its text, for example
+completion. Asking the other person to look at it or review it does not make
+it unfinished: when the task is to make, change or send that file, sending it
+is the delivery. Use the file message as evidence_id and its text, for example
 "[document:name.pdf]", as evidence.
 
 FOR EACH COMPLETION

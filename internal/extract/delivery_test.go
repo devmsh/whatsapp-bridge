@@ -213,3 +213,42 @@ func TestGroupWithTheOtherPersonWatchesTheTask(t *testing.T) {
 		t.Errorf("status = %q, want done", got.Status)
 	}
 }
+
+// TestFileMustComeAfterTheAskAndFromTheOwner: code checks what the model
+// says. A file sent before the task was asked, or sent by someone who does
+// not own the task, does not close it.
+func TestFileMustComeAfterTheAskAndFromTheOwner(t *testing.T) {
+	cases := []struct {
+		name   string
+		doc    db.Message
+		closes bool
+	}{
+		{"before the ask", db.Message{ID: "DOC", Sender: meJID, IsFromMe: true, Timestamp: -60}, false},
+		{"from another person", db.Message{ID: "DOC", Sender: aliDM, Timestamp: 600}, false},
+		{"from me after the ask", db.Message{ID: "DOC", Sender: meJID, IsFromMe: true, Timestamp: 600}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st := newStore(t)
+			seedAli(t, st)
+			now := time.Now().Unix() - 86400
+			storeMsg(t, st, db.Message{ID: "REQ", ChatJID: aliDM, Sender: meJID, IsFromMe: true,
+				Content: "بعدلهم وبرسلك النسخة المعدلة", Timestamp: now})
+			doc := c.doc
+			doc.ChatJID, doc.Content, doc.MediaType = aliDM, docText, "document"
+			doc.Timestamp += now
+			storeMsg(t, st, doc)
+			tk := openProposalTask(t, st, aliDM)
+
+			model := &fakeModel{complete: deliveredFile}
+			run(t, st, model, aliDM, now-3600, false)
+			if !sawLine(model, "DOC") {
+				t.Fatal("the file never reached the completion check")
+			}
+			got, _ := st.GetTask(tk.ID)
+			if (got.Status == "done") != c.closes {
+				t.Errorf("status = %q, want closed = %v", got.Status, c.closes)
+			}
+		})
+	}
+}

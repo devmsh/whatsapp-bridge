@@ -95,12 +95,27 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 			taskMsg[m] = true
 		}
 	}
+	// Links are common; one counts only when a task's owner sent it.
+	ownerIsMe, owners := false, map[string]bool{}
+	for _, t := range open {
+		if t.OwnerIsMe {
+			ownerIsMe = true
+		} else if t.AssigneeJID != "" {
+			owners[partyDigits(t.AssigneeJID)] = true
+		}
+	}
+	sends := func(l Line) bool {
+		if l.MediaType == "document" {
+			return !l.Context
+		}
+		return mayDeliver(l) && ((l.FromMe && ownerIsMe) || (!l.FromMe && owners[partyDigits(l.SenderJID)]))
+	}
 	var picked []Line
 	for i, l := range lines {
-		after := i > 0 && mayDeliver(lines[i-1]) && lines[i-1].SenderJID == l.SenderJID &&
+		after := i > 0 && sends(lines[i-1]) && lines[i-1].SenderJID == l.SenderJID &&
 			l.TS-lines[i-1].TS <= 120
 		if (l.ReplyTo != "" && taskMsg[l.ReplyTo]) || taskMsg[l.MessageID] ||
-			mayReportDone(l) || mayDeliver(l) || after {
+			mayReportDone(l) || sends(l) || after {
 			picked = append(picked, l)
 		}
 	}
@@ -213,11 +228,18 @@ func mayDeliver(l Line) bool {
 	return strings.Contains(t, "http://") || strings.Contains(t, "https://")
 }
 
-// mayClose says a chunk holds a line that could finish a task: a done word
-// or a sent file or link.
-func mayClose(c Chunk) bool {
-	for _, l := range c.Lines {
-		if !l.Context && (mayReportDone(l) || mayDeliver(l)) {
+// hasDelivery says a chunk holds a sent file, or the line just after one
+// from the same person: something that could finish a task with no done
+// word.
+func hasDelivery(c Chunk) bool {
+	for i, l := range c.Lines {
+		if l.Context {
+			continue
+		}
+		if l.MediaType == "document" {
+			return true
+		}
+		if i > 0 && c.Lines[i-1].MediaType == "document" && c.Lines[i-1].SenderJID == l.SenderJID {
 			return true
 		}
 	}

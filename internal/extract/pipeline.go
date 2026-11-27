@@ -251,9 +251,10 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		}
 
 		if Skippable(chunk, origins) {
-			// Nothing here is new work. But a sent file or a done word can
-			// still finish an open task, so the completion check runs.
-			if mayClose(chunk) {
+			// Nothing here is new work. But a sent file can still finish an
+			// open task, so the completion check runs. Done words stay with
+			// DoneReplies, as before.
+			if hasDelivery(chunk) {
 				checkDone(chunk)
 			}
 			res.Skipped++
@@ -573,7 +574,9 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					ID: themeID, Title: sv.th.Title,
 					OwnerName:     contactName(d.Store, sv.th.OwnerJID),
 					OriginChatJID: spec.ChatJID, OriginMessageID: originID,
-					MessageIDs: itemMessageIDs(sv.th),
+					MessageIDs:  itemMessageIDs(sv.th),
+					AssigneeJID: sv.th.OwnerJID, OwnerIsMe: me.Is(sv.th.OwnerJID),
+					AskedAt:     sv.th.Items[0].Line.TS,
 				})
 				if originID != "" {
 					origins[originID] = true
@@ -621,8 +624,10 @@ func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	}
 	id := trimHash(p.EvidenceID)
 	known := false
+	var task OpenTask
 	for _, t := range open {
 		if t.ID == p.TaskID {
+			task = t
 			// The message that asked for the work cannot also be the news
 			// that it is done. This matters now that a task made earlier in
 			// the same chunk is on the open list.
@@ -638,10 +643,41 @@ func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	}
 	for _, l := range c.Lines {
 		if l.MessageID == id && !l.Context {
-			return quoteMatches(l, p.Evidence)
+			return afterAsk(c, task, l) && fileFromOwner(task, l) && quoteMatches(l, p.Evidence)
 		}
 	}
 	return false
+}
+
+// afterAsk says the evidence came after the task was asked. News from
+// before the ask cannot be news that the task is done. The ask time is the
+// task's own, or else its origin line in this chunk.
+func afterAsk(c Chunk, t OpenTask, l Line) bool {
+	asked := t.AskedAt
+	if asked == 0 {
+		for _, x := range c.Lines {
+			if x.MessageID == t.OriginMessageID {
+				asked = x.TS
+			}
+		}
+	}
+	return asked == 0 || l.TS > asked
+}
+
+// fileFromOwner: a sent file is proof only when the task's owner sent it.
+// For work on me that is a message from me; else the assignee. With no
+// owner known, the model decides.
+func fileFromOwner(t OpenTask, l Line) bool {
+	if l.MediaType != "document" {
+		return true
+	}
+	if t.OwnerIsMe {
+		return l.FromMe
+	}
+	if t.AssigneeJID == "" {
+		return true
+	}
+	return !l.FromMe && partyDigits(l.SenderJID) == partyDigits(t.AssigneeJID)
 }
 
 func trimHash(s string) string {
@@ -714,7 +750,10 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 	}
 	rows, err := store.DB.Query(`
 		SELECT DISTINCT t.id, t.title, COALESCE(c.name, ''),
-		       COALESCE(t.origin_chat_jid,''), COALESCE(t.origin_message_id,'')
+		       COALESCE(t.origin_chat_jid,''), COALESCE(t.origin_message_id,''),
+		       COALESCE(t.assignee_jid,''),
+		       COALESCE((SELECT MIN(m.timestamp) FROM messages m
+		                  WHERE m.id = t.origin_message_id AND m.chat_jid = t.origin_chat_jid), 0)
 		FROM tasks t
 		LEFT JOIN contacts c ON c.jid = t.assignee_jid
 		LEFT JOIN task_circles tc ON tc.task_id = t.id
@@ -742,7 +781,9 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 	var out []OpenTask
 	for rows.Next() {
 		var t OpenTask
-		if rows.Scan(&t.ID, &t.Title, &t.OwnerName, &t.OriginChatJID, &t.OriginMessageID) == nil {
+		if rows.Scan(&t.ID, &t.Title, &t.OwnerName, &t.OriginChatJID, &t.OriginMessageID,
+			&t.AssigneeJID, &t.AskedAt) == nil {
+			t.OwnerIsMe = me.Is(t.AssigneeJID)
 			out = append(out, t)
 		}
 	}
@@ -759,7 +800,10 @@ func digitsSQL(col string) string {
 }
 
 // peerDigits is the task's other person, as bare digits (see openTasks).
-// ?2 and ?3 are my phone and LID digits.
+// ?2 and ?3 are my phone and LID digits. A rare miss: when the task keeps
+// the person in one form (say the phone) and the group row has only the
+// other form (only the LID), the two do not match and the group is not
+// watched. Live rows mostly carry both.
 var peerDigits = `(CASE
 	WHEN t.origin_chat_jid LIKE '%@s.whatsapp.net' OR t.origin_chat_jid LIKE '%@lid'
 	     THEN ` + digitsSQL("t.origin_chat_jid") + `
