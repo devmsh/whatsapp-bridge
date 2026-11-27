@@ -401,7 +401,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 			jitems = append(jitems, JudgeItem{
 				Title: sv.th.Title, Evidence: sv.th.Items[0].Task.Evidence,
 				EvidenceID: sv.th.Items[0].Line.MessageID,
-				Items: texts, Direction: sv.th.Direction,
+				Items:      texts, Direction: sv.th.Direction,
 			})
 		}
 		keep := judgeItems(ctx, d, chunk, jitems, say)
