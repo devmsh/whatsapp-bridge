@@ -19,6 +19,31 @@ Size: M
 Added: 2026-09-18
 Depends on: nothing
 
+## Embedding filter for tasks
+
+Why: the meeting finder got an embedding filter on 2026-11-27 (see
+`docs/decisions/2026-11-27-embedding-meeting-filter.md`). For tasks the same
+test was too weak: only 33 hand-labelled task messages, AUC 0.73, so we would
+still send 59% of messages to keep 90% of tasks. Re-run the test when there are
+real labels: about 200 reviewed tasks (102 wait in review now).
+Where: the vectors in `message_embeddings`, `internal/embed/classifier.go`,
+task extraction in `internal/extract/`.
+Size: M
+Added: 2026-11-27
+Depends on: the meeting embedding filter; about 200 reviewed tasks
+
+## Find a meeting's new messages by meaning
+
+Why: the meeting refresh reads every new line in a chat, one call per meeting
+per chunk. With the message vectors already stored, it could first pick the
+new messages that are close to an open meeting, and send only those.
+Not urgent: after the 2026-11-27 catch-up only one meeting was open.
+Where: `internal/extract/meetings_update.go` (`RefreshChatMeetings`),
+`message_embeddings`.
+Size: M
+Added: 2026-11-27
+Depends on: the meeting embedding filter
+
 ## Record an ad hoc call as its own thing
 
 Why: the engine now tells a call starting now ("خلال ١٠ دقايق", a bare Meet
@@ -185,13 +210,14 @@ Depends on: task extraction engine (the adapter port)
 ## Embedding-based duplicate detection
 
 Why: title-overlap dedupe misses the same task said in different words, and
-forwarded copies with edited text. `bge-m3` is installed locally and handles
-Arabic.
-Where: `internal/extract/dedupe.go`; Ollama `POST /api/embed`; store vectors
-per task in a new table.
+forwarded copies with edited text. Since 2026-11-27 the bridge has its own
+embedding model in Go (`internal/embed`, multilingual-e5-small, handles
+Arabic), so this needs no Ollama.
+Where: `internal/extract/dedupe.go`; embed task titles with `internal/embed`
+and store them next to `message_embeddings`.
 Size: M
 Added: 2026-09-12
-Depends on: task extraction engine
+Depends on: the meeting embedding filter
 
 ## Escalate low-confidence chunks to Claude
 
@@ -213,10 +239,11 @@ Size: S
 Added: 2026-09-11
 Depends on: nothing
 
-## Status videos block message handling
+## Large media downloads block message handling
 
-Why: a 15 MB status video download blocks the event loop for up to 90 s
-(seen in the bridge log). The hotspot spec
+Why: a 15 MB status video download blocked the event loop for up to 90 s
+(seen in the bridge log). Stories are not saved since 2026-11-27, but any big
+video or document in a chat still downloads in the message handler. The hotspot spec
 (`specs/2026-07-18-pause-media-download-on-hotspot-design.md`) covers the same
 problem and was never built.
 Where: `internal/wa` media download path.
