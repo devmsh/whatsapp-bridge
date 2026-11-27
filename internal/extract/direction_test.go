@@ -37,6 +37,11 @@ func TestDirectionInAGroup(t *testing.T) {
 			extract.DirAskedByMe},
 		{"my promise", extract.Line{FromMe: true, Text: "انا هعملها بكرة"}, extract.DirOnMe},
 	}
+	// The model's "on me" cannot turn my request to Sara into my own work.
+	toSara := extract.Line{FromMe: true, Text: "@Sara جهزي العقد", Mentions: []string{saraJID}}
+	if got := extract.Direction(toSara, lines, me, true, extract.DirOnMe, "", nil); got != extract.DirAskedByMe {
+		t.Errorf("my request to Sara: got %q want asked_by_me", got)
+	}
 	for _, tc := range cases {
 		if got := extract.Direction(tc.l, lines, me, true, "", "unknown", nil); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)

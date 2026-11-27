@@ -66,7 +66,12 @@ func Direction(l Line, lines []Line, me Self, isGroup bool, modelDir string,
 	text := normalise(l.Text)
 
 	if l.FromMe || me.Is(l.SenderJID) {
-		if looksLikeCommitment(text) || modelDir == DirOnMe {
+		if looksLikeCommitment(text) {
+			return DirOnMe
+		}
+		// The model's "on me" is believed only when the message is not aimed
+		// at somebody else: "@Sara جهزي العقد" is my request to Sara.
+		if modelDir == DirOnMe && !aimedAtOther(l, me) {
 			return DirOnMe
 		}
 		return DirAskedByMe
@@ -126,6 +131,16 @@ func namesMe(text, ownerText, ownName string) bool {
 	}
 	for _, w := range strings.Fields(name) {
 		if len([]rune(w)) >= 3 && strings.Contains(text, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// aimedAtOther says a message mentions somebody who is not me.
+func aimedAtOther(l Line, me Self) bool {
+	for _, m := range l.Mentions {
+		if !me.Is(m) {
 			return true
 		}
 	}
