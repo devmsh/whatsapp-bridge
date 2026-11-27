@@ -7,6 +7,7 @@ package adapters
 
 import (
 	"fmt"
+	"strings"
 
 	"whatsapp-bridge-v2/internal/extract"
 )
@@ -182,8 +183,35 @@ FOR EACH COMPLETION
 - evidence: the words from that message, copied verbatim.
 - confidence: 0.0 to 1.0.
 
+SEVERAL TASKS ARE OPEN AT ONCE
+The chat usually has more than one open task, and "تم" or "done" alone does
+not say which. Report a completion only for the task the message clearly
+means: it replies to one of that task's messages (listed after the task), or
+it names the work, or the sender owns only one of the open tasks and nothing
+else fits. One message may finish two tasks only when it names both. When you
+cannot tell which task is meant, report nothing: a wrong task closed is worse
+than a task left open.
+
 Return an empty list when nothing was finished. Never report a completion for
 a task that is not in the list.`
+
+// taskMessageRefs lists a task's message ids as the slice shows them (#id),
+// so the model can match a reply to the task it answers.
+func taskMessageRefs(t extract.OpenTask) string {
+	seen := map[string]bool{}
+	var refs []string
+	for _, id := range append([]string{t.OriginMessageID}, t.MessageIDs...) {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		refs = append(refs, "#"+id)
+		if len(refs) == 6 {
+			break
+		}
+	}
+	return strings.Join(refs, " ")
+}
 
 // extractSchemaFor and completionSchema are JSON Schema documents. Ollama
 // enforces them; the Claude sidecar is told to obey them. Every field is

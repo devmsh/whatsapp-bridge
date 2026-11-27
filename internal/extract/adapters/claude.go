@@ -73,6 +73,9 @@ func (c *Claude) CheckCompletion(ctx context.Context, in extract.CompletionInput
 		if t.OwnerName != "" {
 			b.WriteString(" (owner: " + t.OwnerName + ")")
 		}
+		if ids := taskMessageRefs(t); ids != "" {
+			b.WriteString(" — its messages here: " + ids)
+		}
 		b.WriteString("\n")
 	}
 	b.WriteString("\nConversation slice:\n\n")

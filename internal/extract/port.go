@@ -134,6 +134,11 @@ type OpenTask struct {
 	// asking the model at all.
 	OriginChatJID   string
 	OriginMessageID string
+	// MessageIDs are the task's messages in the chat being read: where it was
+	// asked, and the updates linked to it since. A reply to any of them is
+	// about this task. When one message belongs to two tasks, a reply to it
+	// is not enough to tell which one is done.
+	MessageIDs []string
 }
 
 // ProposedCompletion is the model saying "this message reports that task done".

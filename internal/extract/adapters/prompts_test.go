@@ -43,3 +43,15 @@ func TestClientPromptOnlyInClientChat(t *testing.T) {
 		t.Errorf("bad format verbs in the judge prompt")
 	}
 }
+
+// TestCompletionListShowsEachTaskMessages — with several tasks open, the model
+// needs to see which messages belong to which task to match a reply to it.
+func TestCompletionListShowsEachTaskMessages(t *testing.T) {
+	got := taskMessageRefs(extract.OpenTask{ID: 2, OriginMessageID: "R2", MessageIDs: []string{"R2", "U2"}})
+	if got != "#R2 #U2" {
+		t.Fatalf("refs = %q, want %q", got, "#R2 #U2")
+	}
+	if !strings.Contains(completionSystem, "SEVERAL TASKS ARE OPEN AT ONCE") {
+		t.Fatal("the completion prompt lost its rule for chats with several open tasks")
+	}
+}

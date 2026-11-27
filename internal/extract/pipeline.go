@@ -529,6 +529,21 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					ID: themeID, Title: sv.th.Title, Items: texts,
 					ChatJID: spec.ChatJID, Direction: sv.th.Direction, AssigneeJID: sv.th.OwnerJID,
 				})
+				// Watch the new task for completions in the rest of this run.
+				// A first run or a backfill reads weeks of messages at once:
+				// without this, the "done" message comes in a later chunk,
+				// nobody asks about it, and the watermark moves past it for
+				// good.
+				originID := sv.th.Items[0].Line.MessageID
+				open = append(open, OpenTask{
+					ID: themeID, Title: sv.th.Title,
+					OwnerName:     contactName(d.Store, sv.th.OwnerJID),
+					OriginChatJID: spec.ChatJID, OriginMessageID: originID,
+					MessageIDs: itemMessageIDs(sv.th),
+				})
+				if originID != "" {
+					origins[originID] = true
+				}
 				res.NewThemes++
 			}
 			verified++
@@ -593,9 +608,16 @@ func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	if p.Confidence < 0.8 {
 		return false
 	}
+	id := trimHash(p.EvidenceID)
 	known := false
 	for _, t := range open {
 		if t.ID == p.TaskID {
+			// The message that asked for the work cannot also be the news
+			// that it is done. This matters now that a task made earlier in
+			// the same chunk is on the open list.
+			if t.OriginMessageID != "" && t.OriginMessageID == id {
+				return false
+			}
 			known = true
 			break
 		}
@@ -603,7 +625,6 @@ func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	if !known {
 		return false
 	}
-	id := trimHash(p.EvidenceID)
 	for _, l := range c.Lines {
 		if l.MessageID == id && !l.Context {
 			return quoteMatches(l, p.Evidence)
@@ -641,6 +662,23 @@ func setWatermark(store *db.Store, chatJID string, ts int64) {
 			updated_at = excluded.updated_at`, chatJID, ts, now)
 }
 
+// contactName is the stored name for a JID, or "" when there is none.
+func contactName(store *db.Store, jid string) string {
+	if jid == "" {
+		return ""
+	}
+	var name string
+	store.DB.QueryRow(`SELECT COALESCE(NULLIF(name,''), NULLIF(push_name,''), '')
+		FROM contacts WHERE jid = ? OR lid = ? LIMIT 1`, jid, jid).Scan(&name)
+	return name
+}
+
+// openTasks are the tasks a chat may report done. A task is watched in:
+//   - the chat it started in;
+//   - every chat of a circle it is filed under, groups AND direct chats:
+//     work asked for in the team group is often reported done in a DM;
+//   - every chat it already has a message in (an update or a forward), so
+//     work that moved to another chat can be closed there too.
 func openTasks(store *db.Store, chatJID string) []OpenTask {
 	rows, err := store.DB.Query(`
 		SELECT DISTINCT t.id, t.title, COALESCE(c.name, ''),
@@ -651,7 +689,8 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 		WHERE t.status != 'done' AND t.review_status != 'rejected'
 		  AND (t.origin_chat_jid = ?1
 		       OR tc.circle_id IN (SELECT circle_id FROM circle_members
-		                            WHERE member_type = 'group' AND member_ref = ?1))
+		                            WHERE member_type IN ('group','contact') AND member_ref = ?1)
+		       OR t.id IN (SELECT task_id FROM task_messages WHERE chat_jid = ?1))
 		ORDER BY t.updated_at DESC
 		LIMIT 60`, chatJID)
 	if err != nil {
@@ -665,7 +704,38 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 			out = append(out, t)
 		}
 	}
+	rows.Close()
+	for i := range out {
+		out[i].MessageIDs = taskMessageIDs(store, out[i].ID, chatJID)
+	}
 	return out
+}
+
+// taskMessageIDs are a task's linked messages in one chat.
+func taskMessageIDs(store *db.Store, taskID int64, chatJID string) []string {
+	rows, err := store.DB.Query(`SELECT DISTINCT message_id FROM task_messages
+		WHERE task_id = ? AND chat_jid = ? AND message_id != ''`, taskID, chatJID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// itemMessageIDs are the messages a new theme was built from.
+func itemMessageIDs(th KeptTheme) []string {
+	ids := make([]string, 0, len(th.Items))
+	for _, v := range th.Items {
+		ids = append(ids, v.Line.MessageID)
+	}
+	return ids
 }
 
 func chatDisplayName(store *db.Store, chatJID string) string {
