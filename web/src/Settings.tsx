@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, type MediaPolicy } from './api'
+import { api, type HiddenStorage, type MediaPolicy } from './api'
+import { isUnlocked } from './hidden'
 import { readTheme, setTheme, type ThemeChoice } from './theme'
 
 const TYPES: { key: keyof MediaPolicy; label: string; hint: string }[] = [
@@ -53,6 +54,90 @@ function ThemePicker() {
   )
 }
 
+// HiddenStorageSetting is the "don't save hidden chats" switch. Turning it on
+// deletes everything already saved for hidden chats, so it asks once more
+// before it does that. Changing it needs the hidden chats to be unlocked.
+function HiddenStorageSetting() {
+  const [state, setState] = useState<HiddenStorage | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const unlocked = isUnlocked()
+
+  useEffect(() => {
+    api.hiddenStorage().then(setState).catch(() => {})
+  }, [])
+
+  async function apply(noSave: boolean) {
+    setBusy(true)
+    setNote('')
+    try {
+      const next = await api.setHiddenStorage(noSave)
+      setState(next)
+      if (next.purged) {
+        const mb = Math.round(next.purged.bytes_freed / 1024 / 1024)
+        setNote(
+          `Deleted ${next.purged.messages} messages and ${next.purged.files_deleted} files (${mb} MB).`,
+        )
+      }
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : 'Could not save')
+    } finally {
+      setBusy(false)
+      setConfirming(false)
+    }
+  }
+
+  if (!state) return null
+  return (
+    <div className="mb-6">
+      <div className="mb-2 text-sm font-medium">Hidden chats</div>
+      <label className="flex items-center justify-between rounded-lg px-3 py-2">
+        <span className="text-sm">
+          Don&apos;t save hidden chats
+          <span className="ml-2 text-xs text-neutral-500">{state.hidden_count} hidden</span>
+        </span>
+        <input
+          type="checkbox"
+          checked={state.no_save}
+          disabled={!unlocked || busy}
+          onChange={() => (state.no_save ? apply(false) : setConfirming(true))}
+          className="h-4 w-4 accent-emerald-500"
+        />
+      </label>
+      <p className="px-3 text-xs text-neutral-500">
+        {unlocked
+          ? 'When on, the bridge saves no messages or media of hidden chats. They stay on your phone.'
+          : 'Unlock hidden chats to change this.'}
+      </p>
+      {confirming && (
+        <div className="mt-2 rounded-lg border border-red-900 bg-red-950/40 p-3 text-xs">
+          <p className="mb-2">
+            This deletes all saved messages and media of your hidden chats from this Mac. You
+            cannot undo it.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => apply(true)}
+              disabled={busy}
+              className="rounded-md bg-red-600 px-3 py-1 font-medium text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              {busy ? 'Deleting…' : 'Turn on and delete'}
+            </button>
+            <button
+              onClick={() => setConfirming(false)}
+              className="rounded-md px-3 py-1 text-neutral-400 hover:text-neutral-200"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {note && <p className="mt-2 px-3 text-xs text-emerald-400">{note}</p>}
+    </div>
+  )
+}
+
 // MediaSettings is a modal to control which media auto-downloads. Changes apply
 // to newly received messages immediately and persist across restarts.
 export function MediaSettings({ onClose }: { onClose: () => void }) {
@@ -99,6 +184,8 @@ export function MediaSettings({ onClose }: { onClose: () => void }) {
         </div>
 
         <ThemePicker />
+
+        <HiddenStorageSetting />
 
         <div className="mb-2 text-sm font-medium">Media download</div>
 

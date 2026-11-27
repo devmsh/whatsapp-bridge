@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -33,6 +34,10 @@ type Client struct {
 
 	mediaPolicy MediaPolicy
 	policyMu    sync.RWMutex
+
+	// noSaveHidden: when true, nothing of a hidden chat is saved. See
+	// hidden_nosave.go.
+	noSaveHidden atomic.Bool
 
 	// waDBPath is whatsmeow's own store file. Kept so app-state collections
 	// can be reset for recovery — see ResetAppStateCollection.

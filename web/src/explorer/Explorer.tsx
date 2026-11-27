@@ -28,7 +28,6 @@ import { MessageThread } from './MessageThread'
 import { MediaSettings } from '../Settings'
 import { PrivacySettings } from './PrivacySettings'
 import { SelfProfile } from './SelfProfile'
-import { StatusUpdatesPanel } from './StatusUpdatesPanel'
 import { NewslettersPanel } from './NewslettersPanel'
 import { ProfilingStatusModal } from './ProfilingStatus'
 import { BriefingModal } from './BriefingView'
@@ -121,7 +120,6 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const [showSettings, setShowSettings] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
   const [showSelfProfile, setShowSelfProfile] = useState(false)
-  const [showStatuses, setShowStatuses] = useState(false)
   const [showNewsletters, setShowNewsletters] = useState(false)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [showCompose, setShowCompose] = useState(false)
@@ -430,7 +428,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // does nothing, so a single Esc never both closes a dialog AND relocks.
   useEffect(() => {
     const anyOverlayOpen = () =>
-      showSettings || showPrivacy || showSelfProfile || showStatuses ||
+      showSettings || showPrivacy || showSelfProfile ||
       showNewsletters || showShortcuts || showCompose || dndOpen ||
       showProfiling || showBriefing || showStarred || showQuickReplies ||
       showWorkingHours || showUnlock || recoOpen ||
@@ -455,7 +453,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [
-    showSettings, showPrivacy, showSelfProfile, showStatuses, showNewsletters,
+    showSettings, showPrivacy, showSelfProfile, showNewsletters,
     showShortcuts, showCompose, dndOpen, showProfiling, showBriefing,
     showStarred, showQuickReplies, showWorkingHours, showUnlock, recoOpen,
     hideTarget, unlockPrompt, selectedTask,
@@ -843,9 +841,6 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
 
   const onRailPick = (id: RailItem) => {
     switch (id) {
-      case 'status':
-        setShowStatuses(true)
-        return
       case 'starred':
         setShowStarred(true)
         return
@@ -875,7 +870,6 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
       {showSettings && <MediaSettings onClose={() => setShowSettings(false)} />}
       {showPrivacy && <PrivacySettings onClose={() => setShowPrivacy(false)} />}
       {showSelfProfile && <SelfProfile device={device} onClose={() => setShowSelfProfile(false)} />}
-      {showStatuses && <StatusUpdatesPanel onClose={() => setShowStatuses(false)} />}
       {showNewsletters && (
         <NewslettersPanel
           onClose={() => setShowNewsletters(false)}

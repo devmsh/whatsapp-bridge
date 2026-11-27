@@ -20,6 +20,13 @@ func handleMessage(c *Client, evt *events.Message) {
 		return
 	}
 
+	// Stories (status updates) are turned off: we do not save them and do not
+	// download their media. They come in the status@broadcast pseudo-chat,
+	// both live and in history sync, and both paths pass through here.
+	if info.Chat == types.StatusBroadcastJID {
+		return
+	}
+
 	chatJID := info.Chat.String()
 	senderJID := info.Sender.String()
 	ts := info.Timestamp.Unix()
@@ -32,6 +39,13 @@ func handleMessage(c *Client, evt *events.Message) {
 	}
 	if info.Sender.Server == types.DefaultUserServer || info.Sender.Server == "lid" {
 		senderJID = resolveLIDToPhone(c, info.Sender, senderJID)
+	}
+
+	// "Don't save hidden chats": drop everything for a hidden chat — messages,
+	// edits, deletes and reactions — before any of it reaches the database or
+	// the media folders.
+	if c.skipHiddenChat(info.Chat, chatJID) {
+		return
 	}
 
 	// Handle protocol messages: edits, revokes, ephemeral settings

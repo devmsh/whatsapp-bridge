@@ -34,6 +34,14 @@ func (s *Server) handleChatHide(w http.ResponseWriter, r *http.Request, jid stri
 		jsonError(w, 500, err.Error())
 		return
 	}
+	// "Don't save hidden chats" is on: delete this chat's saved messages and
+	// media too. New messages for it are already dropped on arrival.
+	if s.client != nil && s.client.HiddenNoSave() {
+		if _, err := s.purgeHiddenChats(jid); err != nil {
+			jsonError(w, 500, "purge chat content: "+err.Error())
+			return
+		}
+	}
 	// Best-effort wipe of stored Claude session files for chat-level
 	// extractions of this JID. Don't fail the request if this doesn't run.
 	go func() {

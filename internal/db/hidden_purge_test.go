@@ -1,0 +1,84 @@
+package db_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"whatsapp-bridge-v2/internal/db"
+)
+
+// TestPurgeChatsContent checks that a purge removes the hidden chat's
+// messages, linked rows and media files, and leaves other chats alone.
+func TestPurgeChatsContent(t *testing.T) {
+	st := newTestStore(t)
+	dir := t.TempDir()
+
+	hiddenFile := filepath.Join(dir, "hidden.jpg")
+	thumbFile := filepath.Join(dir, "hidden_thumb.jpg")
+	keepFile := filepath.Join(dir, "keep.jpg")
+	for _, f := range []string{hiddenFile, thumbFile, keepFile} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hidden := "111@s.whatsapp.net"
+	hiddenLID := "999@lid"
+	other := "222@s.whatsapp.net"
+	msgs := []*db.Message{
+		{ID: "h1", ChatJID: hidden, Content: "secret", Timestamp: 10, MediaPath: hiddenFile, ThumbnailPath: thumbFile},
+		{ID: "h2", ChatJID: hiddenLID, Content: "secret too", Timestamp: 11},
+		{ID: "o1", ChatJID: other, Content: "normal", Timestamp: 12, MediaPath: keepFile},
+	}
+	for _, m := range msgs {
+		if err := st.StoreMessage(m); err != nil {
+			t.Fatalf("StoreMessage(%s): %v", m.ID, err)
+		}
+	}
+	for _, rc := range []*db.Receipt{
+		{MessageID: "h1", ChatJID: hidden, SenderJID: hidden, ReceiptType: "read", Timestamp: 20},
+		{MessageID: "o1", ChatJID: other, SenderJID: other, ReceiptType: "read", Timestamp: 21},
+	} {
+		if err := st.StoreReceipt(rc); err != nil {
+			t.Fatalf("StoreReceipt: %v", err)
+		}
+	}
+
+	res, err := st.PurgeChatsContent([]string{hidden, hiddenLID})
+	if err != nil {
+		t.Fatalf("PurgeChatsContent: %v", err)
+	}
+	if res.Messages != 2 {
+		t.Errorf("deleted %d messages, want 2", res.Messages)
+	}
+	if res.FilesDeleted != 2 {
+		t.Errorf("deleted %d files, want 2", res.FilesDeleted)
+	}
+
+	count := func(q string, args ...any) int {
+		var n int
+		st.DB.QueryRow(q, args...).Scan(&n)
+		return n
+	}
+	if n := count(`SELECT COUNT(*) FROM messages WHERE chat_jid IN (?, ?)`, hidden, hiddenLID); n != 0 {
+		t.Errorf("%d hidden messages left", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM receipts WHERE chat_jid = ?`, hidden); n != 0 {
+		t.Errorf("%d hidden receipts left", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM messages WHERE chat_jid = ?`, other); n != 1 {
+		t.Errorf("other chat has %d messages, want 1", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM receipts WHERE chat_jid = ?`, other); n != 1 {
+		t.Errorf("other chat has %d receipts, want 1", n)
+	}
+	for _, f := range []string{hiddenFile, thumbFile} {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("%s still on disk", filepath.Base(f))
+		}
+	}
+	if _, err := os.Stat(keepFile); err != nil {
+		t.Errorf("other chat's file was removed: %v", err)
+	}
+}
