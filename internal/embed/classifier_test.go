@@ -139,3 +139,16 @@ func TestNilClassifierIsSafe(t *testing.T) {
 		t.Fatal("nil classifier must never flag")
 	}
 }
+
+func TestTrainSkipsBadVectors(t *testing.T) {
+	x, y := synthetic(1000, 8, 0.1, 3)
+	x = append(x, []float32{1, 2}, []float32{float32(math.NaN()), 0, 0, 0, 0, 0, 0, 0})
+	y = append(y, true, false)
+	c, err := Train(x, y, TrainOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Skipped != 2 || len(c.Weights) != 8 {
+		t.Fatalf("skipped %d, dim %d; want 2, 8", c.Skipped, len(c.Weights))
+	}
+}

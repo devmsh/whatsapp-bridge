@@ -38,6 +38,7 @@ type EmbedWorker struct {
 	modelReady    func(dir string) bool
 	downloadModel func(ctx context.Context, dir string) error
 	openModel     func(ctx context.Context, dir string) (embed.Embedder, error)
+	removeModel   func(dir string)
 
 	mu          sync.Mutex
 	emb         embed.Embedder
@@ -48,16 +49,20 @@ type EmbedWorker struct {
 	lastPassN   int
 	trainNote   string // why there is no classifier, when there is none
 	drainedOnce bool
+	wipedOnce   bool // model files were deleted once after a failed load
 }
 
 const (
-	embedStartDelay    = 2 * time.Minute // let the boot-time sync settle first
-	embedTick          = 2 * time.Minute
-	embedBacklogTick   = 30 * time.Second // when the last pass was full
-	embedPassSize      = 256
-	embedRetrainEvery  = 24 * time.Hour
-	embedRetryModel    = time.Hour // after a failed download or load
-	embedMinPositives  = 50
+	embedStartDelay   = 2 * time.Minute // let the boot-time sync settle first
+	embedTick         = 2 * time.Minute
+	embedBacklogTick  = 30 * time.Second // when the last pass was full
+	embedPassSize     = 256
+	embedRetrainEvery = 24 * time.Hour
+	embedRetryModel   = time.Hour // after a failed download or load
+	embedMinPositives = 50
+	// At most this many negatives are used to train (a fixed-seed sample).
+	// Every positive is kept.
+	embedMaxNegatives  = 20000
 	embedClassifierKey = "embed_meeting_classifier"
 )
 
@@ -71,7 +76,8 @@ func newEmbedWorker(s *Server, enabled bool, modelDir string) *EmbedWorker {
 		openModel: func(ctx context.Context, dir string) (embed.Embedder, error) {
 			return adapters.NewHugot(ctx, dir)
 		},
-		state: "waiting",
+		removeModel: adapters.RemoveE5Small,
+		state:       "waiting",
 	}
 	if !enabled {
 		w.state = "off"
@@ -141,6 +147,17 @@ func (w *EmbedWorker) prepareModel(ctx context.Context) bool {
 	if err != nil {
 		w.setState("error", "load: "+err.Error())
 		fmt.Printf("embed: load failed: %v\n", err)
+		// A file may be broken (a cut copy, a bad disk write). Delete the
+		// files once, so the next try downloads them fresh. Only once: if a
+		// fresh download fails to load too, the problem is not the files.
+		w.mu.Lock()
+		wipe := !w.wipedOnce
+		w.wipedOnce = true
+		w.mu.Unlock()
+		if wipe {
+			fmt.Printf("embed: deleting the model files in %s, they will be downloaded again\n", w.modelDir)
+			w.removeModel(w.modelDir)
+		}
 		return false
 	}
 	w.mu.Lock()
@@ -173,8 +190,12 @@ func (w *EmbedWorker) pass(ctx context.Context) (int, error) {
 	// A chat hidden after it got vectors loses them here.
 	store.DeleteHiddenEmbeddings()
 
-	excludedList := store.AIExcludedJIDsList()
-	excluded := store.AIExcludedJIDs()
+	// Hidden, archived and deleted chats, in both JID forms (phone and LID).
+	excludedList := store.AIExcludedJIDsWithTwins()
+	excluded := make(map[string]bool, len(excludedList))
+	for _, j := range excludedList {
+		excluded[j] = true
+	}
 	cands, err := store.MessagesToEmbed(emb.Name(), excludedList, embedPassSize)
 	if err != nil {
 		return 0, err
@@ -203,6 +224,8 @@ func (w *EmbedWorker) pass(ctx context.Context) (int, error) {
 	for i, c := range keep {
 		rows[i] = db.MessageEmbedding{MessageID: c.MessageID, ChatJID: c.ChatJID, Vec: embed.EncodeVec(vecs[i])}
 	}
+	// SaveEmbeddings checks the excluded chats once more, right before it
+	// writes: a chat may have been hidden while the model was running.
 	if err := store.SaveEmbeddings(emb.Name(), rows); err != nil {
 		return 0, err
 	}
@@ -249,11 +272,12 @@ func (w *EmbedWorker) train() {
 	store := w.s.store
 	store.PutSyncState(embedClassifierKey+"_tried_at", time.Now().Format(time.RFC3339))
 	model := w.modelName()
-	examples, err := store.MeetingTrainingSet(model, store.AIExcludedJIDsList())
+	set, err := store.MeetingTrainingSet(model, store.AIExcludedJIDsWithTwins(), embedMaxNegatives)
 	if err != nil {
 		w.noteTrain(nil, "training data: "+err.Error())
 		return
 	}
+	examples := set.Examples
 	x := make([][]float32, 0, len(examples))
 	y := make([]bool, 0, len(examples))
 	pos := 0
@@ -281,12 +305,13 @@ func (w *EmbedWorker) train() {
 	}
 	clf.Model = model
 	clf.TrainedAt = time.Now().Unix()
+	clf.NegativesTotal = set.NegativesTotal
 	if b, err := json.Marshal(clf); err == nil {
 		store.PutSyncState(embedClassifierKey, string(b))
 	}
 	w.noteTrain(clf, "")
-	fmt.Printf("embed: classifier trained on %d messages (%d meetings) in %s, AUC %.3f, threshold %.3f\n",
-		len(x), pos, time.Since(t0).Round(time.Millisecond), clf.AUCTrain, clf.Threshold)
+	fmt.Printf("embed: classifier trained on %d messages (%d meetings, %d of %d others sampled, %d skipped) in %s, AUC %.3f, threshold %.3f\n",
+		len(x), pos, clf.Negatives, set.NegativesTotal, clf.Skipped, time.Since(t0).Round(time.Millisecond), clf.AUCTrain, clf.Threshold)
 }
 
 func (w *EmbedWorker) noteTrain(clf *embed.Classifier, note string) {
@@ -339,13 +364,18 @@ type embedStatus struct {
 }
 
 type embedClassStatus struct {
-	Ready     bool    `json:"ready"`
-	Positives int     `json:"positives"`
-	Negatives int     `json:"negatives"`
-	Threshold float64 `json:"threshold"`
-	TrainedAt int64   `json:"trained_at"`
-	AUCTrain  float64 `json:"auc_train"`
-	Note      string  `json:"note,omitempty"`
+	Ready     bool `json:"ready"`
+	Positives int  `json:"positives"`
+	// Negatives is the sample used to train (at most embedMaxNegatives);
+	// NegativesTotal is how many there were before sampling.
+	Negatives      int     `json:"negatives"`
+	NegativesTotal int     `json:"negatives_total"`
+	SampleSize     int     `json:"sample_size"` // positives + sampled negatives
+	Skipped        int     `json:"skipped"`
+	Threshold      float64 `json:"threshold"`
+	TrainedAt      int64   `json:"trained_at"`
+	AUCTrain       float64 `json:"auc_train"`
+	Note           string  `json:"note,omitempty"`
 }
 
 func (w *EmbedWorker) status() embedStatus {
@@ -364,6 +394,7 @@ func (w *EmbedWorker) status() embedStatus {
 	if c := w.clf; c != nil {
 		st.Classifier = embedClassStatus{
 			Ready: true, Positives: c.Positives, Negatives: c.Negatives,
+			NegativesTotal: c.NegativesTotal, SampleSize: c.Positives + c.Negatives, Skipped: c.Skipped,
 			Threshold: c.Threshold, TrainedAt: c.TrainedAt, AUCTrain: c.AUCTrain,
 		}
 	} else {
@@ -372,7 +403,7 @@ func (w *EmbedWorker) status() embedStatus {
 	enabled := w.enabled
 	w.mu.Unlock()
 	if enabled {
-		st.Embedded, st.Waiting = w.s.store.EmbeddingCounts(model, w.s.store.AIExcludedJIDsList())
+		st.Embedded, st.Waiting = w.s.store.EmbeddingCounts(model, w.s.store.AIExcludedJIDsWithTwins())
 	}
 	return st
 }

@@ -279,13 +279,41 @@ func (m *MeetingScanner) scanForMeetingTalk() (scanned, flagged int) {
 			// Nothing meeting-shaped in the new messages, so the model has no
 			// reason to read them — ever. Move the watermark past them now,
 			// or every future tick re-reads the same chatter.
-			m.s.store.AdvanceMeetingScan(c.jid, c.maxTS, "", 0)
+			if upTo := m.safeWatermark(c.jid, since, c.maxTS); upTo > since {
+				m.s.store.AdvanceMeetingScan(c.jid, upTo, "", 0)
+			}
 			continue
 		}
 		flagged++
 		m.s.store.SetMeetingScanHits(c.jid, hits, lastHit)
 	}
 	return scanned, flagged
+}
+
+// embedHoldMax is the longest the watermark waits for a message to get its
+// vector. After that the message is passed by, so a model that never loads
+// cannot freeze the scanner.
+const embedHoldMax = 24 * 3600
+
+// safeWatermark is how far the watermark may move after a pass with no hits.
+// With no classifier it is maxTS, as before. With a classifier, it stops
+// just before the oldest message that has text but no vector yet (the last
+// minutes, the backlog, a voice note transcribed later), so that message is
+// scored on a later tick. Messages older than embedHoldMax are not waited for.
+func (m *MeetingScanner) safeWatermark(chatJID string, since, maxTS int64) int64 {
+	clf := m.s.embedder.Classifier()
+	if clf == nil {
+		return maxTS
+	}
+	oldest := m.s.store.OldestUnembeddedSince(chatJID, clf.Model, since)
+	if oldest == 0 {
+		return maxTS
+	}
+	upTo := oldest - 1
+	if floor := maxTS - embedHoldMax; upTo < floor {
+		upTo = floor
+	}
+	return min(upTo, maxTS)
 }
 
 // countMeetingTalk counts new messages in one chat that read like meeting

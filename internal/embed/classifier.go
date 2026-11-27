@@ -20,6 +20,11 @@ type Classifier struct {
 	Negatives int       `json:"negatives"`
 	AUCTrain  float64   `json:"auc_train"` // how well it ranks its own training data, 0.5 to 1
 	TrainedAt int64     `json:"trained_at"`
+	// Skipped counts training vectors left out: wrong length, NaN or Inf.
+	Skipped int `json:"skipped"`
+	// NegativesTotal is how many negatives there were before sampling.
+	// Negatives is the sample the model was trained on.
+	NegativesTotal int `json:"negatives_total"`
 }
 
 // Score returns the chance (0 to 1) that the vector is meeting talk. It
@@ -81,19 +86,39 @@ func (o TrainOptions) withDefaults() TrainOptions {
 //     steps on the full data set.
 func Train(x [][]float32, y []bool, opt TrainOptions) (*Classifier, error) {
 	opt = opt.withDefaults()
-	n := len(x)
-	if n == 0 || n != len(y) {
+	if len(x) == 0 || len(x) != len(y) {
 		return nil, errors.New("embed: no training data")
 	}
-	d := len(x[0])
+	// The length most vectors have is the model's length. Vectors of another
+	// length, or with NaN or Inf, are skipped and counted.
+	lens := map[int]int{}
+	for _, v := range x {
+		lens[len(v)]++
+	}
+	d := 0
+	for l, c := range lens {
+		if l > 0 && (d == 0 || c > lens[d]) {
+			d = l
+		}
+	}
 	if d == 0 {
 		return nil, errors.New("embed: empty vectors")
 	}
-	pos := 0
+	skipped := 0
+	cx := make([][]float32, 0, len(x))
+	cy := make([]bool, 0, len(y))
 	for i, v := range x {
-		if len(v) != d {
-			return nil, errors.New("embed: vectors have different lengths")
+		if len(v) != d || !finite(v) {
+			skipped++
+			continue
 		}
+		cx = append(cx, v)
+		cy = append(cy, y[i])
+	}
+	x, y = cx, cy
+	n := len(x)
+	pos := 0
+	for i := range x {
 		if y[i] {
 			pos++
 		}
@@ -185,7 +210,7 @@ func Train(x [][]float32, y []bool, opt TrainOptions) (*Classifier, error) {
 		b -= opt.LearningRate * (mB / c1) / (math.Sqrt(vB/c2) + eps)
 	}
 
-	c := &Classifier{Weights: make([]float64, d), Positives: pos, Negatives: neg}
+	c := &Classifier{Weights: make([]float64, d), Positives: pos, Negatives: neg, Skipped: skipped}
 	c.Bias = b
 	for j := range w {
 		c.Weights[j] = w[j] / sd[j]
@@ -257,6 +282,15 @@ func AUC(scores []float64, y []bool) float64 {
 	}
 	u := rankSum - float64(pos)*float64(pos+1)/2
 	return u / (float64(pos) * float64(neg))
+}
+
+func finite(v []float32) bool {
+	for _, f := range v {
+		if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
+			return false
+		}
+	}
+	return true
 }
 
 func sigmoid(z float64) float64 {

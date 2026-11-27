@@ -4,10 +4,30 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+	"time"
 )
+
+// downloadStall stops a download when no bytes arrive for this long, so a
+// stalled connection cannot hang the worker and the next retry can run.
+const downloadStall = 60 * time.Second
+
+// downloadClient has a connect timeout and a header timeout. No total
+// timeout: the big file may take a long time on a slow line. The stall
+// timer in downloadFile covers a connection that stops sending.
+var downloadClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   30 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+	},
+}
 
 // e5SmallBaseURL is where the ONNX copy of the model lives on Hugging Face.
 const e5SmallBaseURL = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/main/"
@@ -52,12 +72,40 @@ func DownloadE5Small(ctx context.Context, dir string) error {
 	return nil
 }
 
+// RemoveE5Small deletes the model files from dir, so the next try downloads
+// them again. Used when the files are there but the model does not load.
+func RemoveE5Small(dir string) {
+	for name := range E5SmallFiles {
+		os.Remove(filepath.Join(dir, name))
+	}
+}
+
+// stallReader cancels the download when Read gets no bytes for a while.
+type stallReader struct {
+	r     io.Reader
+	timer *time.Timer
+}
+
+func (s *stallReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if n > 0 {
+		s.timer.Reset(downloadStall)
+	}
+	return n, err
+}
+
 func downloadFile(ctx context.Context, url, dst string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var stalled atomic.Bool
+	timer := time.AfterFunc(downloadStall, func() { stalled.Store(true); cancel() })
+	defer timer.Stop()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := downloadClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -70,12 +118,15 @@ func downloadFile(ctx context.Context, url, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, resp.Body)
+	_, err = io.Copy(f, &stallReader{r: resp.Body, timer: timer})
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		os.Remove(tmp)
+		if stalled.Load() {
+			return fmt.Errorf("no data for %s: %w", downloadStall, err)
+		}
 		return err
 	}
 	return os.Rename(tmp, dst)

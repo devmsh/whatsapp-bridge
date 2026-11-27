@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"whatsapp-bridge-v2/internal/db"
 	"whatsapp-bridge-v2/internal/embed"
@@ -201,5 +202,82 @@ func TestEmbedTrainNeedsEnoughMeetings(t *testing.T) {
 	s.embedder.loadSavedClassifier()
 	if got := s.embedder.Classifier(); got == nil || got.Positives != 60 {
 		t.Fatalf("saved classifier not loaded: %+v", got)
+	}
+}
+
+func TestWatermarkWaitsForVectors(t *testing.T) {
+	s, st, _ := newEmbedTestServer(t)
+	chat := "777@g.us"
+	now := time.Now().Unix()
+	st.DB.Exec(`INSERT OR IGNORE INTO chats (jid) VALUES (?)`, chat)
+	mustStore(t, st, &db.Message{ID: "w1", ChatJID: chat, Sender: chat, Content: "plain one", Timestamp: now - 600})
+	if _, err := s.embedder.pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// w2 arrives after the pass, so it has no vector yet.
+	mustStore(t, st, &db.Message{ID: "w2", ChatJID: chat, Sender: chat, Content: "MEET no keyword", Timestamp: now - 60})
+	s.embedder.clf = &embed.Classifier{Model: "fake-model", Weights: []float64{8, -8}, Threshold: 0.5, Positives: 60}
+
+	s.meetingScan.scanForMeetingTalk()
+	if got := st.GetMeetingScanState(chat).LastMsgTS; got != now-61 {
+		t.Fatalf("watermark = %d, want %d (just before the message with no vector)", got, now-61)
+	}
+
+	// Once w2 has a vector, the next tick scores it and flags the chat.
+	s.embedder.pass(context.Background())
+	if _, flagged := s.meetingScan.scanForMeetingTalk(); flagged != 1 {
+		t.Fatalf("flagged %d chats, want 1", flagged)
+	}
+	if got := st.GetMeetingScanState(chat).Hits; got != 1 {
+		t.Fatalf("hits = %d, want 1", got)
+	}
+}
+
+func TestWatermarkWithoutClassifierMovesToEnd(t *testing.T) {
+	s, st, _ := newEmbedTestServer(t)
+	chat := "778@g.us"
+	now := time.Now().Unix()
+	st.DB.Exec(`INSERT OR IGNORE INTO chats (jid) VALUES (?)`, chat)
+	mustStore(t, st, &db.Message{ID: "v1", ChatJID: chat, Sender: chat, Content: "plain", Timestamp: now - 60})
+	s.meetingScan.scanForMeetingTalk()
+	if got := st.GetMeetingScanState(chat).LastMsgTS; got != now-60 {
+		t.Fatalf("watermark = %d, want %d", got, now-60)
+	}
+}
+
+func TestEmbedSkipsHiddenTwinForm(t *testing.T) {
+	s, st, _ := newEmbedTestServer(t)
+	phone, lidChat := "966500000001@s.whatsapp.net", "123456789@lid"
+	st.DB.Exec(`INSERT INTO contacts (jid, lid) VALUES (?, ?)`, phone, "123456789")
+	// Hidden under the phone form, messages stored under the LID form.
+	st.DB.Exec(`INSERT INTO hidden_chats (chat_jid, added_at) VALUES (?, 1)`, phone)
+	mustStore(t, st, &db.Message{ID: "t1", ChatJID: lidChat, Sender: lidChat, Content: "private text", Timestamp: 10})
+
+	if n, err := s.embedder.pass(context.Background()); err != nil || n != 0 {
+		t.Fatalf("pass embedded %d (err %v), want 0", n, err)
+	}
+	// Even a direct save is refused for the twin form.
+	vec := embed.EncodeVec([]float32{1, 0})
+	st.SaveEmbeddings("fake-model", []db.MessageEmbedding{{MessageID: "t1", ChatJID: lidChat, Vec: vec}})
+	if e, _ := st.EmbeddingCounts("fake-model", nil); e != 0 {
+		t.Fatalf("%d vectors saved for a hidden twin", e)
+	}
+
+	// A vector made before the chat was hidden is removed on the next pass.
+	st.DB.Exec(`INSERT INTO message_embeddings (message_id, chat_jid, model, vec) VALUES ('t1', ?, 'fake-model', ?)`, lidChat, vec)
+	s.embedder.pass(context.Background())
+	if e, _ := st.EmbeddingCounts("fake-model", nil); e != 0 {
+		t.Fatalf("%d vectors left for a hidden twin", e)
+	}
+
+	// Hiding through HideChatAndClear removes vectors under both forms.
+	other := "966500000002@s.whatsapp.net"
+	st.DB.Exec(`INSERT INTO contacts (jid, lid) VALUES (?, ?)`, other, "222")
+	st.DB.Exec(`INSERT INTO message_embeddings (message_id, chat_jid, model, vec) VALUES ('o1', '222@lid', 'fake-model', ?)`, vec)
+	if _, err := st.HideChatAndClear(other); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.EmbeddingCounts("fake-model", nil); e != 0 {
+		t.Fatalf("HideChatAndClear left %d twin vectors", e)
 	}
 }
