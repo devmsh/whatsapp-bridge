@@ -269,6 +269,7 @@ func (s *Server) registerRoutes() {
 
 	// Settings
 	s.mux.HandleFunc("/api/v2/settings/media", s.handleSettingsMedia)
+	s.mux.HandleFunc("/api/v2/settings/hidden-storage", s.handleSettingsHiddenStorage)
 	s.mux.HandleFunc("/api/v2/settings/history", s.handleSettingsHistory)
 
 	// Sync

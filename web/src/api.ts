@@ -46,6 +46,14 @@ export interface SyncStatus {
   counts: { messages: number; chats: number; contacts: number }
 }
 
+// HiddenStorage is the "don't save hidden chats" switch. purged is only set
+// right after the switch was turned on.
+export interface HiddenStorage {
+  no_save: boolean
+  hidden_count: number
+  purged?: { chats: number; messages: number; other_rows: number; files_deleted: number; bytes_freed: number }
+}
+
 export interface MediaPolicy {
   images: boolean
   video: boolean
@@ -984,6 +992,12 @@ export const api = {
     return res.json()
   },
   setMediaSettings: (p: MediaPolicy) => putJSON<MediaPolicy>('/api/v2/settings/media', p),
+  hiddenStorage: async (): Promise<HiddenStorage> => {
+    const res = await fetch('/api/v2/settings/hidden-storage')
+    return res.json()
+  },
+  setHiddenStorage: (noSave: boolean) =>
+    putJSON<HiddenStorage>('/api/v2/settings/hidden-storage', { no_save: noSave }),
   workingHours: async (): Promise<WorkingHoursConfig> => {
     const res = await fetch('/api/v2/working-hours')
     return res.json()

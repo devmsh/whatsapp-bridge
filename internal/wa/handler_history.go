@@ -82,6 +82,15 @@ func handleHistorySync(c *Client, evt *events.HistorySync) {
 		chatJID := conv.GetID()
 		chatName := conv.GetDisplayName()
 
+		// Stories are turned off: no chat row for the status pseudo-chat.
+		if chatJID == types.StatusBroadcastJID.String() {
+			continue
+		}
+		// "Don't save hidden chats": skip the whole conversation.
+		if parsed, err := types.ParseJID(chatJID); err == nil && c.skipHiddenChat(parsed, chatJID) {
+			continue
+		}
+
 		// Store chat with unread info
 		chat := &db.Chat{
 			JID:               chatJID,

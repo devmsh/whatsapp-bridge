@@ -12,6 +12,10 @@ func handleReceipt(c *Client, evt *events.Receipt) {
 	ts := evt.Timestamp.Unix()
 	receiptType := string(evt.Type)
 
+	if c.skipHiddenChat(evt.Chat, chatJID) {
+		return
+	}
+
 	for _, msgID := range evt.MessageIDs {
 		if err := c.Store.StoreReceipt(&db.Receipt{
 			MessageID:   msgID,

@@ -60,6 +60,8 @@ func main() {
 		Stickers:  cfg.MediaStickers,
 		MaxSizeMB: cfg.MediaMaxSizeMB,
 	})
+	// "Don't save hidden chats" switch, saved in the DB.
+	client.InitHiddenNoSave()
 
 	// History sync period: applied to whatsmeow's device props before pairing.
 	wa.ApplyHistoryPeriod(client.HistoryPeriodOr(cfg.HistoryPeriod))
