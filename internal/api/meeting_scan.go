@@ -45,6 +45,28 @@ type MeetingScanner struct {
 	// refreshStreak counts consecutive ticks that gave the refresh the turn
 	// instead of the finder. See refreshTurn.
 	refreshStreak int
+	// engineErr is the last "engine not ready" reason, "" when it works.
+	engineErr string
+}
+
+// noteEngine logs when the engine goes from working to not working, or back.
+func (m *MeetingScanner) noteEngine(err error) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	m.mu.Lock()
+	changed := msg != m.engineErr
+	m.engineErr = msg
+	m.mu.Unlock()
+	if !changed {
+		return
+	}
+	if err != nil {
+		fmt.Printf("meeting-scan: engine not ready, skipping model work: %v\n", err)
+	} else {
+		fmt.Println("meeting-scan: engine ready again")
+	}
 }
 
 const (
@@ -136,6 +158,16 @@ func (m *MeetingScanner) tick() {
 	m.mu.Lock()
 	m.lastScanned, m.lastFlagged = scanned, flagged
 	m.mu.Unlock()
+
+	// Both jobs below ask the model. When the engine is off (Ollama not
+	// running, no Claude Code), skip them: one cheap check now instead of a
+	// run full of failed calls on every tick. Said once per change, not on
+	// every tick.
+	if err := m.s.engineReady(); err != nil {
+		m.noteEngine(err)
+		return
+	}
+	m.noteEngine(nil)
 
 	// A meeting already found still needs to be kept up to date, and that
 	// takes the same one model slot the finder below uses (meetingModelSlot

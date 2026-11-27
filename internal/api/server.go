@@ -232,6 +232,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v2/extractions/auto", s.handleAutoExtract)
 	s.mux.HandleFunc("/api/v2/extractions/stats", s.handleExtractionStats)
 	s.mux.HandleFunc("/api/v2/extractions/models", s.handleExtractionModels)
+	s.mux.HandleFunc("/api/v2/extractions/engine", s.handleExtractionEngine)
 
 	// Universal search (contacts + groups + circles + tasks + messages)
 	s.mux.HandleFunc("/api/v2/search", s.handleSearch)

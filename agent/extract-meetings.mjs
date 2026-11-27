@@ -15,6 +15,7 @@
 // creating meetings out of ordinary chatter.
 
 import { query, tagSession, renameSession } from '@anthropic-ai/claude-agent-sdk'
+import { claudeOptions } from './claude-bin.mjs'
 
 const chatJid = process.argv[2]
 const chatName = process.argv[3] || ''
@@ -133,6 +134,7 @@ borderline thread was skipped. Do not list every message.`
 const response = query({
   prompt: `Find the prepared meetings in chat ${chatJid}${chatName ? ` ("${chatName}")` : ''}. Follow the algorithm exactly. Skip ad-hoc calls.`,
   options: {
+    ...claudeOptions,
     systemPrompt,
     mcpServers: {
       whatsapp: { type: 'stdio', command: mcpBin, args: [], env: { WA_DB_PATH: dbPath, WA_API_URL: apiURL } },

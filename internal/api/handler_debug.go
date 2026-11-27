@@ -228,14 +228,7 @@ func (s *Server) debugDependencies() []map[string]any {
 
 // debugEngine says which model is doing the work right now.
 func (s *Server) debugEngine() map[string]any {
-	engine, _, _ := s.store.GetSyncState(settingEngine)
-	if engine == "" {
-		engine = defaultEngine
-	}
-	model, _, _ := s.store.GetSyncState(settingModel)
-	if model == "" {
-		model = defaultModel
-	}
+	engine, model := s.currentEngine()
 	out := map[string]any{"engine": engine, "model": model}
 
 	// Does the current engine know how to find meetings? If not, the scanner

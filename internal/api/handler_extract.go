@@ -61,6 +61,11 @@ func (s *Server) runAgentTracked(parentCtx context.Context, timeout time.Duratio
 		env = append(env, kv)
 	}
 	env = append(env, "WA_MCP_BIN="+mcpBin, "WA_DB_PATH="+dbAbs, "WA_API_URL="+apiURL)
+	// Run the Claude Code installed on this Mac, which uses the Claude
+	// subscription login. See agent/claude-bin.mjs for why.
+	if bin := claudeBin(); bin != "" {
+		env = append(env, "CLAUDE_BIN="+bin)
+	}
 	cmd.Env = env
 
 	if stdin != "" {
@@ -276,4 +281,22 @@ func (s *Server) handleExtractionTranscript(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.Write([]byte(`{"steps":[]}`))
+}
+
+// claudeBin finds the installed Claude Code: CLAUDE_BIN when set, else
+// "claude" on PATH, else the usual install place. "" when none is found.
+func claudeBin() string {
+	if v := os.Getenv("CLAUDE_BIN"); v != "" {
+		return v
+	}
+	if p, err := exec.LookPath("claude"); err == nil {
+		return p
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		p := filepath.Join(home, ".local", "bin", "claude")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
 }

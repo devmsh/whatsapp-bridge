@@ -20,7 +20,11 @@ import (
 
 const (
 	settingEngine = "extract_engine"
-	settingModel  = "extract_model"
+	// settingModel is the Ollama model. The name stays for old databases.
+	settingModel = "extract_model"
+	// settingClaudeModel is the Claude model. Each engine keeps its own model,
+	// so switching engines never sends an Ollama model name to Claude.
+	settingClaudeModel = "extract_claude_model"
 
 	engineOllama = "ollama"
 	engineClaude = "claude"
@@ -34,22 +38,120 @@ const (
 	// at 4.0 s. It is a thinking model: the adapter sends "think": false, or
 	// it answers very late. See cmd/extract-eval.
 	defaultModel = "qwen3.6:35b-a3b-mtp-q4_K_M"
+	// The Claude model, as a Claude Code alias, so it follows the newest
+	// model of that family.
+	defaultClaudeModel = "sonnet"
 )
+
+// claudeModels are the choices the settings screen offers for Claude.
+var claudeModels = []string{"sonnet", "haiku", "opus"}
+
+// currentEngine returns the engine in settings and that engine's own model.
+func (s *Server) currentEngine() (engine, model string) {
+	engine, _, _ = s.store.GetSyncState(settingEngine)
+	if engine == "" {
+		engine = defaultEngine
+	}
+	return engine, s.modelFor(engine)
+}
+
+// modelFor returns the saved model of one engine, or its default.
+func (s *Server) modelFor(engine string) string {
+	key, def := settingModel, defaultModel
+	if engine == engineClaude {
+		key, def = settingClaudeModel, defaultClaudeModel
+	}
+	if m, _, _ := s.store.GetSyncState(key); m != "" {
+		return m
+	}
+	return def
+}
+
+// engineReady reports whether the current engine can answer now, without
+// asking it a real question. The meeting timer checks this first, so an
+// engine that is off costs one check, not a run full of failed calls.
+func (s *Server) engineReady() error {
+	engine, _ := s.currentEngine()
+	switch engine {
+	case engineOllama:
+		_, err := adapters.OllamaModels(envOr("OLLAMA_URL", ""))
+		return err
+	case engineClaude:
+		if claudeBin() == "" {
+			return fmt.Errorf("claude code is not installed (set CLAUDE_BIN)")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown extraction engine %q", engine)
+	}
+}
+
+// handleExtractionEngine gets or sets which engine does the AI work, and the
+// model of each engine.
+// GET /api/v2/extractions/engine
+// PUT /api/v2/extractions/engine {engine, model} -> same shape as GET
+func (s *Server) handleExtractionEngine(w http.ResponseWriter, r *http.Request) {
+	state := func() map[string]any {
+		engine, model := s.currentEngine()
+		out := map[string]any{
+			"engine":        engine,
+			"model":         model,
+			"engines":       []string{engineOllama, engineClaude},
+			"ollama_model":  s.modelFor(engineOllama),
+			"claude_model":  s.modelFor(engineClaude),
+			"claude_models": claudeModels,
+			"ready":         true,
+		}
+		if err := s.engineReady(); err != nil {
+			out["ready"] = false
+			out["ready_error"] = err.Error()
+		}
+		return out
+	}
+	switch r.Method {
+	case http.MethodGet:
+		jsonOK(w, state())
+	case http.MethodPut:
+		var body struct {
+			Engine string `json:"engine"`
+			Model  string `json:"model"`
+		}
+		if err := decodeJSON(r, &body); err != nil {
+			jsonError(w, 400, "invalid JSON")
+			return
+		}
+		if body.Engine != engineOllama && body.Engine != engineClaude {
+			jsonError(w, 400, "engine must be ollama or claude")
+			return
+		}
+		if err := s.store.PutSyncState(settingEngine, body.Engine); err != nil {
+			jsonError(w, 500, err.Error())
+			return
+		}
+		if body.Model != "" {
+			key := settingModel
+			if body.Engine == engineClaude {
+				key = settingClaudeModel
+			}
+			if err := s.store.PutSyncState(key, body.Model); err != nil {
+				jsonError(w, 500, err.Error())
+				return
+			}
+		}
+		jsonOK(w, state())
+	default:
+		methodNotAllowed(w)
+	}
+}
 
 // extractorFor builds the engine named in settings, unless the caller asked
 // for something else.
 func (s *Server) extractorFor(engine, model string) (extract.Extractor, error) {
 	if engine == "" {
-		engine, _, _ = s.store.GetSyncState(settingEngine)
-	}
-	if engine == "" {
-		engine = defaultEngine
+		engine, _ = s.currentEngine()
 	}
 	if model == "" {
-		model, _, _ = s.store.GetSyncState(settingModel)
-	}
-	if model == "" {
-		model = defaultModel
+		model = s.modelFor(engine)
 	}
 
 	switch engine {
@@ -244,14 +346,7 @@ func (s *Server) handleExtractionStats(w http.ResponseWriter, r *http.Request) {
 		rr.Close()
 	}
 
-	engine, _, _ := s.store.GetSyncState(settingEngine)
-	if engine == "" {
-		engine = defaultEngine
-	}
-	model, _, _ := s.store.GetSyncState(settingModel)
-	if model == "" {
-		model = defaultModel
-	}
+	engine, model := s.currentEngine()
 
 	jsonOK(w, map[string]any{
 		"days": days, "engines": engines, "rejections": reasons,

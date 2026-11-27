@@ -1,6 +1,10 @@
 package wa
 
-import "go.mau.fi/whatsmeow/types"
+import (
+	"go.mau.fi/whatsmeow/types"
+
+	"whatsapp-bridge-v2/internal/db"
+)
 
 // hiddenNoSaveKey is the sync_state key that keeps the "don't save hidden
 // chats" switch across restarts.
@@ -62,4 +66,15 @@ func (c *Client) skipHiddenChat(raw types.JID, resolved string) bool {
 		}
 	}
 	return false
+}
+
+// storeGroupParticipant saves a group member, unless the group is hidden and
+// "don't save hidden chats" is on. Every member write in this package goes
+// through here, so a hidden group's member list is not filled back in by the
+// startup group sync or a live group event.
+func (c *Client) storeGroupParticipant(p *db.GroupParticipant) error {
+	if g, err := types.ParseJID(p.GroupJID); err == nil && c.skipHiddenChat(g, p.GroupJID) {
+		return nil
+	}
+	return c.Store.StoreGroupParticipant(p)
 }

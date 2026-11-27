@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type HiddenStorage, type MediaPolicy } from './api'
+import { api, type AIEngine, type HiddenStorage, type MediaPolicy } from './api'
 import { isUnlocked } from './hidden'
 import { readTheme, setTheme, type ThemeChoice } from './theme'
 
@@ -50,6 +50,77 @@ function ThemePicker() {
       <p className="mt-2 text-xs text-neutral-500">
         System follows your Mac's light or dark setting and changes with it.
       </p>
+    </div>
+  )
+}
+
+const ENGINE_LABELS: Record<string, string> = {
+  claude: 'Claude (your subscription)',
+  ollama: 'Ollama (local model)',
+}
+
+// AIEngineSetting picks the engine that does the AI work (tasks, meetings)
+// and that engine's model. Each engine keeps its own model.
+function AIEngineSetting() {
+  const [state, setState] = useState<AIEngine | null>(null)
+  const [ollamaModels, setOllamaModels] = useState<string[]>([])
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    api.aiEngine().then(setState).catch(() => {})
+    api.ollamaModels().then((r) => setOllamaModels(r.models || [])).catch(() => {})
+  }, [])
+
+  async function save(engine: string, model?: string) {
+    setError('')
+    try {
+      setState(await api.setAIEngine(engine, model))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save')
+    }
+  }
+
+  if (!state) return null
+  const models = state.engine === 'claude' ? state.claude_models : ollamaModels
+  const options = models.includes(state.model) ? models : [state.model, ...models]
+  return (
+    <div className="mb-6">
+      <div className="mb-2 text-sm font-medium">AI engine</div>
+      <div className="space-y-1">
+        {state.engines.map((e) => (
+          <label
+            key={e}
+            className="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 hover:bg-neutral-800"
+          >
+            <span className="text-sm">{ENGINE_LABELS[e] || e}</span>
+            <input
+              type="radio"
+              name="ai-engine"
+              checked={state.engine === e}
+              onChange={() => save(e)}
+              className="h-4 w-4 accent-emerald-500"
+            />
+          </label>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center justify-between rounded-lg px-3 py-2">
+        <span className="text-sm">Model</span>
+        <select
+          value={state.model}
+          onChange={(ev) => save(state.engine, ev.target.value)}
+          className="rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1 text-sm"
+        >
+          {options.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className={`px-3 text-xs ${state.ready ? 'text-neutral-500' : 'text-red-400'}`}>
+        {state.ready ? 'Ready.' : `Not ready: ${state.ready_error}. AI jobs wait until it is.`}
+      </p>
+      {error && <p className="mt-1 px-3 text-xs text-red-400">{error}</p>}
     </div>
   )
 }
@@ -184,6 +255,8 @@ export function MediaSettings({ onClose }: { onClose: () => void }) {
         </div>
 
         <ThemePicker />
+
+        <AIEngineSetting />
 
         <HiddenStorageSetting />
 

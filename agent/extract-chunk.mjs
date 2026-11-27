@@ -14,6 +14,7 @@
 // Output: one JSON object on stdout, matching the schema.
 
 import { query } from '@anthropic-ai/claude-agent-sdk'
+import { claudeOptions } from './claude-bin.mjs'
 
 const raw = await new Promise((resolve, reject) => {
   let buf = ''
@@ -41,6 +42,7 @@ ${JSON.stringify(input.schema, null, 2)}`
 const response = query({
   prompt: input.user,
   options: {
+    ...claudeOptions,
     systemPrompt: system,
     // No tools at all. Everything this needs is already in the prompt, and a
     // tool call here would be the agentic shape creeping back in.

@@ -15,8 +15,9 @@ type PurgeResult struct {
 }
 
 // purgeTables lists every table that keeps content of a chat, with the column
-// that holds the chat JID. The chats row itself is kept on purpose: the Locked
-// Chats list needs the chat's name, and it holds no message content.
+// that holds the chat JID. Only the chats and groups rows are kept, on
+// purpose: the Locked Chats list needs the chat's name, and they hold no
+// message content.
 var purgeTables = []struct{ table, col string }{
 	{"reactions", "chat_jid"},
 	{"receipts", "chat_jid"},
@@ -32,6 +33,13 @@ var purgeTables = []struct{ table, col string }{
 	{"extraction_calls", "chat_jid"},
 	{"extraction_rejections", "chat_jid"},
 	{"llm_calls", "chat_jid"}, // the prompts hold message text
+	{"meeting_changes", "chat_jid"},
+	{"events_log", "jid"},
+	{"group_participants", "group_jid"},
+	// Meetings and tasks found in the chat. Their items, members and links
+	// go with them (ON DELETE CASCADE).
+	{"meetings", "origin_chat_jid"},
+	{"tasks", "origin_chat_jid"},
 }
 
 // PurgeChatsContent deletes every saved message of the given chats, the rows

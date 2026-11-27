@@ -45,7 +45,15 @@ func TestPurgeChatsContent(t *testing.T) {
 		}
 	}
 
-	res, err := st.PurgeChatsContent([]string{hidden, hiddenLID})
+	hiddenGroup := "333@g.us"
+	if err := st.StoreGroupParticipant(&db.GroupParticipant{GroupJID: hiddenGroup, JID: other}); err != nil {
+		t.Fatalf("StoreGroupParticipant: %v", err)
+	}
+	if err := st.StoreGroupParticipant(&db.GroupParticipant{GroupJID: "444@g.us", JID: other}); err != nil {
+		t.Fatalf("StoreGroupParticipant: %v", err)
+	}
+
+	res, err := st.PurgeChatsContent([]string{hidden, hiddenLID, hiddenGroup})
 	if err != nil {
 		t.Fatalf("PurgeChatsContent: %v", err)
 	}
@@ -72,6 +80,12 @@ func TestPurgeChatsContent(t *testing.T) {
 	}
 	if n := count(`SELECT COUNT(*) FROM receipts WHERE chat_jid = ?`, other); n != 1 {
 		t.Errorf("other chat has %d receipts, want 1", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM group_participants WHERE group_jid = ?`, hiddenGroup); n != 0 {
+		t.Errorf("%d members of the hidden group left", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM group_participants WHERE group_jid = ?`, "444@g.us"); n != 1 {
+		t.Errorf("other group has %d members, want 1", n)
 	}
 	for _, f := range []string{hiddenFile, thumbFile} {
 		if _, err := os.Stat(f); !os.IsNotExist(err) {
