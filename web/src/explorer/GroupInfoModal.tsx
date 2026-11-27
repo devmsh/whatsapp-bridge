@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type GroupParticipant } from '../api'
 import { ChatAvatar } from './ChatAvatar'
 import { DisappearingSection } from './DisappearingSection'
+import { ClientChatSection } from './ClientChatSection'
 import { GroupAdminSection } from './GroupAdminSection'
 import { AddMembersModal } from './AddMembersModal'
 import { GroupRequestsSection } from './GroupRequestsSection'
@@ -117,6 +118,7 @@ export function GroupInfoModal({
 
         <InviteLinkSection jid={jid} title={title} />
         <DisappearingSection jid={jid} isGroup={true} />
+        <ClientChatSection jid={jid} />
         <GroupAdminSection jid={jid} />
         <GroupRequestsSection jid={jid} nameMap={nameMap} />
 
