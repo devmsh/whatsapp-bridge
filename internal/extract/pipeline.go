@@ -179,7 +179,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 	// this run makes, so the next chunk can grow it instead of starting a
 	// second one.
 	me := LoadSelf(d.Store)
-	known := openThemes(d.Store, spec.ChatJID, me)
+	known := openThemes(d.Store, spec.ChatJID, me, isClient)
 	// closeTheme forgets a theme that was finished during this run, so no
 	// later chunk adds items to it, and no completion is asked about it again.
 	closeTheme := func(id int64) {
@@ -716,8 +716,9 @@ func findTheme(known []OpenTheme, id int64) (OpenTheme, bool) {
 // openThemes lists the open themes the model may add to: this chat's, and
 // those of the circles this chat is in. Rejected ones are left out — the
 // user said no to them. A theme's direction is read from its people: on me
-// when I must do it, asked by me when I asked, else team_client.
-func openThemes(store *db.Store, chatJID string, me Self) []OpenTheme {
+// when I must do it; in a client chat, team_client when somebody else asked;
+// else asked by me, as before.
+func openThemes(store *db.Store, chatJID string, me Self, isClient bool) []OpenTheme {
 	rows, err := store.DB.Query(`
 		SELECT DISTINCT t.id, t.title, COALESCE(t.description,''),
 		       COALESCE(t.origin_chat_jid,''), COALESCE(t.assignee_jid,''),
@@ -744,12 +745,12 @@ func openThemes(store *db.Store, chatJID string, me Self) []OpenTheme {
 			switch {
 			case me.Is(t.AssigneeJID):
 				t.Direction = DirOnMe
-			case creator == "" || me.Is(creator):
-				t.Direction = DirAskedByMe
-			default:
-				// Somebody else asked, and it is not on me: a client's
-				// request to the team.
+			case isClient && creator != "" && !me.Is(creator):
+				// In a client chat, somebody else asked and it is not on
+				// me: a client's request to the team.
 				t.Direction = DirTeamClient
+			default:
+				t.Direction = DirAskedByMe
 			}
 			out = append(out, t)
 		}

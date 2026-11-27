@@ -34,6 +34,18 @@ type AutoExtractor struct {
 	currentKind  string
 	lastRunID    string // most recent run, for debugging
 	lastTickedAt int64
+	// stopAsked is set when auto is switched off before the run exists, so
+	// the run is cancelled as soon as it is made.
+	stopAsked bool
+	// pausedUntil stops the timer until this unix time. Set when a run ends
+	// because the engine is down, so the timer does not fail again and
+	// again on the next chats.
+	pausedUntil int64
+	// engineErr is the last "engine not ready" message, so a change is
+	// logged once, not on every tick.
+	engineErr string
+	// ready says whether the engine can answer now. Tests replace it.
+	ready func() error
 }
 
 const (
@@ -53,7 +65,45 @@ const (
 	deadChatsLimit = 3
 )
 
-func newAutoExtractor(s *Server) *AutoExtractor { return &AutoExtractor{s: s} }
+func newAutoExtractor(s *Server) *AutoExtractor {
+	return &AutoExtractor{s: s, ready: s.engineReady}
+}
+
+// noteEngine logs when the engine goes from working to not working, or back.
+func (a *AutoExtractor) noteEngine(err error) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	a.mu.Lock()
+	changed := msg != a.engineErr
+	a.engineErr = msg
+	a.mu.Unlock()
+	if !changed {
+		return
+	}
+	if err != nil {
+		fmt.Printf("auto-extract: engine not ready, skipping: %v\n", err)
+	} else {
+		fmt.Println("auto-extract: engine ready again")
+	}
+}
+
+// pause stops the timer for one interval.
+func (a *AutoExtractor) pause() {
+	until := time.Now().Unix() + int64(a.intervalHours())*3600
+	a.mu.Lock()
+	a.pausedUntil = until
+	a.mu.Unlock()
+	fmt.Printf("auto-extract: engine down, timer paused until %s\n",
+		time.Unix(until, 0).Format(time.RFC3339))
+}
+
+func (a *AutoExtractor) paused() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return time.Now().Unix() < a.pausedUntil
+}
 
 func (a *AutoExtractor) enabled() bool {
 	v, _, _ := a.s.store.GetSyncState(autoExtractEnabledKey)
@@ -83,8 +133,10 @@ func (a *AutoExtractor) lastAutoRun(jid string) int64 {
 	return n
 }
 
-// markAutoRun stamps the cooldown of a chat. Called when the chat's turn
-// starts, so a chat that fails still waits a full interval.
+// markAutoRun stamps the cooldown of a chat. Called after the chat's turn,
+// and only when the engine answered: a chat that failed because the engine
+// was down keeps its old cooldown, so it is read again once the engine is
+// back.
 func (a *AutoExtractor) markAutoRun(jid string) {
 	a.s.store.PutSyncState(autoExtractChatLastPrefix+jid, strconv.FormatInt(time.Now().Unix(), 10))
 }
@@ -99,14 +151,21 @@ func (a *AutoExtractor) claim(kind string) bool {
 	}
 	a.running = true
 	a.currentKind = kind
+	a.stopAsked = false
 	return true
 }
 
+// setCurrent records the run. If auto was switched off after the claim, the
+// run is cancelled at once.
 func (a *AutoExtractor) setCurrent(run *Run) {
 	a.mu.Lock()
 	a.current = run
 	a.lastRunID = run.ID
+	cancel := a.stopAsked && a.currentKind == "auto"
 	a.mu.Unlock()
+	if cancel {
+		run.Cancel()
+	}
 }
 
 func (a *AutoExtractor) release() {
@@ -114,6 +173,7 @@ func (a *AutoExtractor) release() {
 	a.running = false
 	a.current = nil
 	a.currentKind = ""
+	a.stopAsked = false
 	a.mu.Unlock()
 }
 
@@ -143,9 +203,14 @@ func (a *AutoExtractor) tick() {
 	a.mu.Lock()
 	a.lastTickedAt = time.Now().Unix()
 	a.mu.Unlock()
-	if !a.enabled() {
+	if !a.enabled() || a.paused() {
 		return
 	}
+	if err := a.ready(); err != nil {
+		a.noteEngine(err)
+		return
+	}
+	a.noteEngine(nil)
 	jobs := a.dueChats()
 	if len(jobs) == 0 {
 		return
@@ -166,7 +231,9 @@ func (a *AutoExtractor) tick() {
 
 	go func() {
 		defer a.release()
-		a.s.extractChats(ctx, run, jobs, a.markAutoRun)
+		if engineDown := a.s.extractChats(ctx, run, jobs, a.markAutoRun); engineDown {
+			a.pause()
+		}
 	}()
 }
 
@@ -177,6 +244,10 @@ func (a *AutoExtractor) stop() {
 	a.mu.Lock()
 	run := a.current
 	kind := a.currentKind
+	if kind == "auto" && run == nil {
+		// Claimed, but the run is not made yet: setCurrent cancels it.
+		a.stopAsked = true
+	}
 	a.mu.Unlock()
 	if run != nil && kind == "auto" {
 		fmt.Printf("auto-extract: disabled, cancelling run=%s\n", run.ID)
@@ -273,14 +344,18 @@ type chatOutcome struct {
 // deadChatsLimit chats in a row fail on every model call, the engine is down,
 // and going on would only fail the same way, so the run stops.
 //
-// before, when set, is called as each chat's turn starts.
-func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, before func(jid string)) {
+// done, when set, is called after a chat whose turn did not fail on the
+// engine.
+//
+// It returns true when the run ended because the engine is down (it could
+// not be built, or deadChatsLimit chats in a row failed on every call).
+func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, done func(jid string)) (engineDown bool) {
 	run.SetRunning()
 
 	ex, err := s.extractorFor("", "")
 	if err != nil {
 		run.Finish(RunFailed, "", "", 0, err.Error())
-		return
+		return true
 	}
 
 	deps := extract.Deps{Store: s.store, Extractor: ex, Loc: extractLocation()}
@@ -306,10 +381,7 @@ func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, bef
 	for i, job := range jobs {
 		if ctx.Err() != nil {
 			finish(RunCancelled, "")
-			return
-		}
-		if before != nil {
-			before(job.JID)
+			return false
 		}
 		name := chatLabel(s.store, job.JID)
 		run.AddEvent(RunEvent{Kind: "info",
@@ -321,7 +393,7 @@ func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, bef
 		if ctx.Err() != nil {
 			addTotals(&total, res)
 			finish(RunCancelled, "")
-			return
+			return false
 		}
 		read++
 		addTotals(&total, res)
@@ -329,6 +401,9 @@ func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, bef
 			// The chat could not be read at all (not a model failure).
 			failed++
 			run.AddEvent(RunEvent{Kind: "info", Text: name + " skipped: " + err.Error()})
+			if done != nil {
+				done(job.JID)
+			}
 			continue
 		}
 
@@ -342,7 +417,7 @@ func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, bef
 				finish(RunFailed, fmt.Sprintf(
 					"stopped: %d chats in a row failed on every call, the engine looks down (%s)",
 					dead, res.LastError))
-				return
+				return true
 			}
 			continue
 		case res.FailedChunks > 0:
@@ -354,6 +429,9 @@ func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, bef
 			dead = 0
 		}
 
+		if done != nil {
+			done(job.JID)
+		}
 		if res.Verified > 0 {
 			kept = append(kept, chatOutcome{Name: name, Kept: res.Verified})
 		}
@@ -361,6 +439,7 @@ func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, bef
 			Text: fmt.Sprintf("%s: %s kept", name, plural(res.Verified, "theme"))})
 	}
 	finish(RunDone, "")
+	return false
 }
 
 func addTotals(total *extract.Result, res extract.Result) {
@@ -426,11 +505,17 @@ type autoStatus struct {
 	RunningKind   string `json:"running_kind,omitempty"`
 	LastRunID     string `json:"last_run_id,omitempty"`
 	LastTickedAt  int64  `json:"last_ticked_at,omitempty"`
+	// PausedUntil is set while the timer waits because the engine was down.
+	PausedUntil int64 `json:"paused_until,omitempty"`
 }
 
 func (a *AutoExtractor) status() autoStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	paused := a.pausedUntil
+	if paused <= time.Now().Unix() {
+		paused = 0
+	}
 	return autoStatus{
 		Enabled:       a.enabled(),
 		IntervalHours: a.intervalHours(),
@@ -438,6 +523,7 @@ func (a *AutoExtractor) status() autoStatus {
 		RunningKind:   a.currentKind,
 		LastRunID:     a.lastRunID,
 		LastTickedAt:  a.lastTickedAt,
+		PausedUntil:   paused,
 	}
 }
 

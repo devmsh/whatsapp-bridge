@@ -71,6 +71,9 @@ func (s *Server) modelFor(engine string) string {
 // asking it a real question. The meeting timer checks this first, so an
 // engine that is off costs one check, not a run full of failed calls.
 func (s *Server) engineReady() error {
+	if s.testExtractor != nil {
+		return nil
+	}
 	engine, _ := s.currentEngine()
 	switch engine {
 	case engineOllama:

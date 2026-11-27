@@ -145,3 +145,31 @@ func TestDirectionTeamClient(t *testing.T) {
 		t.Errorf("my own request stays asked_by_me: got %q", got)
 	}
 }
+
+// TestOpenThemeKindNeedsClientChat — an open theme somebody else asked, not
+// on me, reads as team_client only in a client chat. Elsewhere it reads as
+// before (asked_by_me).
+func TestOpenThemeKindNeedsClientChat(t *testing.T) {
+	for _, client := range []bool{false, true} {
+		st := newStore(t)
+		chat := "client@g.us"
+		seedClientChat(t, st, chat, db.Message{ID: "CL4", Content: "التقرير يطلع فاضي قبل الخميس"})
+		st.SetClientChat(chat, client)
+		if _, err := st.CreateTask(&db.Task{Title: "تقرير", AssigneeJID: samiJID,
+			CreatorJID: saraJID, OriginChatJID: chat}); err != nil {
+			t.Fatal(err)
+		}
+		model := &fakeModel{}
+		run(t, st, model, chat, 0, true)
+		if len(model.inputs) == 0 || len(model.inputs[0].OpenThemes) != 1 {
+			t.Fatalf("client=%v: the open theme was not given", client)
+		}
+		want := extract.DirAskedByMe
+		if client {
+			want = extract.DirTeamClient
+		}
+		if got := model.inputs[0].OpenThemes[0].Direction; got != want {
+			t.Errorf("client=%v: direction = %q, want %q", client, got, want)
+		}
+	}
+}

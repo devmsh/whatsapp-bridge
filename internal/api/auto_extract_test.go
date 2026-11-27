@@ -309,3 +309,130 @@ func TestChatClientEndpoint(t *testing.T) {
 		t.Fatalf("PUT false = %s", got)
 	}
 }
+
+// waitIdle waits until no auto run or backfill is going.
+func waitIdle(t *testing.T, a *AutoExtractor) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		if !a.status().Running {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the run did not end")
+}
+
+// TestTickPausesWhenTheEngineIsDown — a run that stops on "engine down"
+// pauses the timer for one interval, and the dead chats keep their old
+// cooldown, so they are read again once the engine is back.
+func TestTickPausesWhenTheEngineIsDown(t *testing.T) {
+	a, st := newTestAutoExtractor(t)
+	st.PutSyncState(autoExtractEnabledKey, "1")
+	now := time.Now().Unix()
+	fail := map[string]bool{}
+	for i := 1; i <= 4; i++ {
+		jid := "12036300000000004" + strconv.Itoa(i) + "@g.us"
+		addChat(t, st, jid, now-int64(i)*60)
+		fail[jid] = true
+	}
+	model := &recordingModel{fail: fail}
+	a.s.testExtractor = model
+
+	a.tick()
+	waitIdle(t, a)
+	first := a.status()
+	if first.LastRunID == "" {
+		t.Fatal("no run was started")
+	}
+	if first.PausedUntil <= now {
+		t.Fatalf("paused_until = %d, want a time in the future", first.PausedUntil)
+	}
+	for jid := range fail {
+		if a.lastAutoRun(jid) != 0 {
+			t.Errorf("%s got a cooldown stamp though the engine failed", jid)
+		}
+	}
+	// While paused, a tick starts nothing.
+	a.tick()
+	waitIdle(t, a)
+	if got := a.status().LastRunID; got != first.LastRunID {
+		t.Fatalf("a run started while paused")
+	}
+	// Once the engine works and the pause is over, the same chats are due.
+	a.mu.Lock()
+	a.pausedUntil = 0
+	a.mu.Unlock()
+	model.mu.Lock()
+	model.fail = map[string]bool{}
+	model.mu.Unlock()
+	if n := len(a.dueChats()); n != 4 {
+		t.Fatalf("due = %d, want the 4 chats that failed", n)
+	}
+	a.tick()
+	waitIdle(t, a)
+	for jid := range fail {
+		if a.lastAutoRun(jid) == 0 {
+			t.Errorf("%s has no cooldown stamp after a good run", jid)
+		}
+	}
+	if a.status().PausedUntil != 0 {
+		t.Errorf("a good run must not pause the timer")
+	}
+}
+
+// TestTickPausesWhenTheEngineCannotBeBuilt — an unknown engine fails the run
+// at once; the same pause stops it failing on every tick.
+func TestTickPausesWhenTheEngineCannotBeBuilt(t *testing.T) {
+	a, st := newTestAutoExtractor(t)
+	st.PutSyncState(autoExtractEnabledKey, "1")
+	st.PutSyncState(settingEngine, "nope")
+	a.ready = func() error { return nil }
+	addChat(t, st, "120363000000000051@g.us", time.Now().Unix()-60)
+
+	a.tick()
+	waitIdle(t, a)
+	if a.status().PausedUntil == 0 {
+		t.Fatal("the timer was not paused after the engine could not be built")
+	}
+}
+
+// TestTickSkipsWhenEngineNotReady — no run starts while the engine is not
+// ready.
+func TestTickSkipsWhenEngineNotReady(t *testing.T) {
+	a, st := newTestAutoExtractor(t)
+	st.PutSyncState(autoExtractEnabledKey, "1")
+	addChat(t, st, "120363000000000061@g.us", time.Now().Unix()-60)
+	a.ready = func() error { return errors.New("ollama is off") }
+
+	a.tick()
+	a.tick()
+	if got := a.status().LastRunID; got != "" {
+		t.Fatalf("a run started while the engine was not ready: %s", got)
+	}
+}
+
+// TestStopBeforeTheRunExists — switching auto off between the claim and the
+// run still cancels the run.
+func TestStopBeforeTheRunExists(t *testing.T) {
+	a, _ := newTestAutoExtractor(t)
+	if !a.claim("auto") {
+		t.Fatal("claim failed")
+	}
+	a.stop()
+	run, ctx := a.s.runs.StartTagged("chats", "auto", "test", "auto")
+	a.setCurrent(run)
+	if ctx.Err() == nil {
+		t.Fatal("the run was not cancelled")
+	}
+	a.release()
+
+	// A backfill is never cancelled by switching auto off.
+	a.claim("backfill")
+	a.stop()
+	run2, ctx2 := a.s.runs.StartTagged("backfill", "60", "test", "manual")
+	a.setCurrent(run2)
+	if ctx2.Err() != nil {
+		t.Fatal("switching auto off cancelled the backfill")
+	}
+	a.release()
+}
