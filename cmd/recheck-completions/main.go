@@ -119,7 +119,17 @@ func candidateChats(st *db.Store) []string {
 		   JOIN task_circles tc ON tc.circle_id = cm.circle_id
 		   JOIN tasks t ON t.id = tc.task_id
 		   WHERE cm.member_type IN ('group','contact')
-		     AND t.status != 'done' AND t.review_status != 'rejected')`)
+		     AND t.status != 'done' AND t.review_status != 'rejected'
+		  -- Groups I am in: a task is watched in a group that also holds its
+		  -- other person (see openTasks). Groups with no such task cost nothing.
+		  -- Me by phone or by LID: some rows carry only the LID.
+		  UNION SELECT group_jid FROM group_participants
+		   WHERE group_jid LIKE '%@g.us' AND (
+		     (phone != '' AND phone =
+		       (SELECT substr(value, 1, instr(value || '@', '@') - 1) FROM sync_state WHERE key = 'own_jid'))
+		     OR (lid != '' AND lid IN
+		       (SELECT substr(c.lid, 1, instr(c.lid || '@', '@') - 1) FROM contacts c
+		         WHERE c.jid = (SELECT value FROM sync_state WHERE key = 'own_jid') AND c.lid != ''))))`)
 	if err != nil {
 		return nil
 	}

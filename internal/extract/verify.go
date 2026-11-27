@@ -125,11 +125,16 @@ func Verify(c Chunk, p ProposedTask) (Verified, RejectReason, bool) {
 // transcript the bar is softer: models tidy up ASR output while quoting it, so
 // a close match is accepted, and it is still anchored to a real message.
 func quoteMatches(l Line, quote string) bool {
+	hay := normalise(l.Text)
+	// A sent file reads "[document:name.pdf]". Its brackets look like the
+	// line's own prefix, so the exact words are tried before that is cut.
+	if raw := normalise(quote); raw != "" && strings.Contains(hay, raw) {
+		return true
+	}
 	q := normalise(stripRenderArtefacts(quote, l.Sender))
 	if q == "" {
 		return false
 	}
-	hay := normalise(l.Text)
 	if strings.Contains(hay, q) {
 		return true
 	}

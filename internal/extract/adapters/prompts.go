@@ -177,6 +177,24 @@ A task is finished when someone states the work is done: "تم", "خلصت",
 "انجزته", "done", "sent it", "رفعته". A promise to do it later is not a
 completion. A question about it is not a completion.
 
+A task is also finished when its owner DELIVERS the work: after the task was
+asked, the person who must do it sends the document, file or link that the
+task is about. A sent file shows as "[document:name.pdf]". Nobody needs to
+write "done": sending the file is the news. Count a delivery only when:
+- the sender is the task's owner (shown as "owner: name" after the task;
+  the chat may write the name a little longer or shorter; with no owner
+  shown, the person the task was asked of), and
+- the file name, or the words just before or after it, clearly match the
+  task's work (same document, same subject), and
+- the task asks to make, change, finish or send that thing.
+A file that may be something else, a file sent by another person, a file
+sent with words that say the work is not finished yet ("first draft, still
+working on it"), or a file whose name says nothing about the task, is NOT a
+completion. Asking the other person to look at it or review it does not make
+it unfinished: when the task is to make, change or send that file, sending it
+is the delivery. Use the file message as evidence_id and its text, for example
+"[document:name.pdf]", as evidence.
+
 FOR EACH COMPLETION
 - task_id: the numeric id from the list.
 - evidence_id: the #id of the message that says so, copied exactly.

@@ -55,3 +55,14 @@ func TestCompletionListShowsEachTaskMessages(t *testing.T) {
 		t.Fatal("the completion prompt lost its rule for chats with several open tasks")
 	}
 }
+
+// TestCompletionCountsADeliveredFile — the owner sending the task's file is
+// the news that it is done, even with no "done" word. The rule must stay in
+// the prompt, with its limits.
+func TestCompletionCountsADeliveredFile(t *testing.T) {
+	for _, want := range []string{"DELIVERS the work", "[document:name.pdf]", "is NOT a\ncompletion"} {
+		if !strings.Contains(completionSystem, want) {
+			t.Errorf("the completion prompt lost %q", want)
+		}
+	}
+}
