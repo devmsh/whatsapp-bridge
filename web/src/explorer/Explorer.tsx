@@ -1270,7 +1270,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         {tab === 'circles' && (
           <CirclesPanel
             circles={circles}
-            selected={null}
+            selected={recoOpen || unassignedOpen ? null : focusCircleId}
             recoActive={recoOpen}
             unassignedActive={unassignedOpen}
             unassignedCount={unassignedCount}

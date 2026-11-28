@@ -438,6 +438,10 @@ export interface Circle {
   keywords?: string[]
   child_circles?: number[]
   parent_ids?: number[] // direct parent-circle ids; empty for top-level
+  /** Per-row counts for the circle tree. Not sent yet: the circle home API adds them. */
+  counts?: { needs_you?: number; open_tasks?: number }
+  /** Unix seconds of the next meeting, when the API sends it. */
+  next_meeting_at?: number | null
 }
 
 export interface MemberSuggestion {
@@ -1508,6 +1512,16 @@ export const api = {
     const res = await fetch('/api/v2/circles')
     return res.json()
   },
+  // recentCircles is the "Recent" list of the circle tree. It lives on the
+  // server, so the mac app and the web app agree. Newest first, at most 5.
+  recentCircles: async (): Promise<number[]> => {
+    const res = await fetch('/api/v2/circles/recent')
+    if (!res.ok) throw new Error(`${res.status}`)
+    const data = (await res.json()) as { ids?: number[] }
+    return data.ids || []
+  },
+  pushRecentCircle: (id: number) =>
+    postBody<{ ids: number[] }>('/api/v2/circles/recent', { id }).then((d) => d.ids || []),
   createCircle: (name: string, color: string) =>
     postBody<Circle>('/api/v2/circles', { name, color }),
   getCircle: async (id: number): Promise<CircleDetail> => {

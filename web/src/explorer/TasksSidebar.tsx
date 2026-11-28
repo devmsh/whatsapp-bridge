@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 import type { Circle, Task, TaskCounts } from '../api'
+import { CircleTree, type RowCounts } from './circles/CircleTree'
+import { descendantIds } from './circleTree'
 import { isOpen, RED_BADGE, type TaskViewName, type TasksSelection } from './taskUtil'
 
 export type { TasksSelection } from './taskUtil'
@@ -66,10 +68,23 @@ export function TasksSidebar({
   onSelect: (s: TasksSelection) => void
 }) {
   const byCircle = useCircleCounts(tasks)
-  const circleRows = circles
-    .map((c) => ({ c, n: byCircle.get(c.id) || 0 }))
-    .filter((r) => r.n > 0)
-    .sort((a, b) => b.n - a.n)
+  // Only circles with open tasks, shown as the shared tree (their parents
+  // stay, so a sub-circle still sits under its parent).
+  const withTasks = useMemo(() => new Set([...byCircle].filter(([, n]) => n > 0).map(([id]) => id)), [byCircle])
+  // The count on a row is the open tasks of the circle and its sub-circles,
+  // so it matches the list a click shows (a task is counted once).
+  const treeCounts = useMemo(() => {
+    const m = new Map<number, RowCounts>()
+    if (withTasks.size === 0) return m
+    const open = tasks.filter((t) => t.review_status !== 'rejected' && isOpen(t) && (t.circle_ids || []).length > 0)
+    for (const c of circles) {
+      const scope = new Set([c.id, ...descendantIds(circles, c.id)])
+      if (![...scope].some((id) => withTasks.has(id))) continue
+      const n = open.filter((t) => (t.circle_ids || []).some((id) => scope.has(id))).length
+      if (n > 0) m.set(c.id, { open: n })
+    }
+    return m
+  }, [tasks, circles, withTasks])
   return (
     <nav aria-label="Task lists" className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
       {shownLists(counts, selected).map((l) => (
@@ -85,19 +100,20 @@ export function TasksSidebar({
           />
         </div>
       ))}
-      {circleRows.length > 0 && (
-        <h4 className="px-3 pb-1 pt-3 text-[11px] font-semibold text-neutral-500">Circles</h4>
+      {withTasks.size > 0 && (
+        <>
+          <h4 className="px-3 pb-1 pt-3 text-[11px] font-semibold text-neutral-500">Circles</h4>
+          <CircleTree
+            circles={circles}
+            only={withTasks}
+            counts={treeCounts}
+            selectedId={selected.kind === 'circle' ? selected.id : null}
+            search={withTasks.size > 8}
+            label="Filter tasks by circle"
+            onSelect={(id) => onSelect({ kind: 'circle', id })}
+          />
+        </>
       )}
-      {circleRows.map(({ c, n }) => (
-        <Row
-          key={c.id}
-          label={c.name}
-          dot={c.color || '#737373'}
-          count={n}
-          active={same(selected, { kind: 'circle', id: c.id })}
-          onClick={() => onSelect({ kind: 'circle', id: c.id })}
-        />
-      ))}
     </nav>
   )
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Circle } from '../api'
+import { CircleTree } from './circles/CircleTree'
 
 // FocusSwitcher is a standalone, reusable circle switcher: a compact trigger
 // button showing the active circle (color swatch + name) or a neutral
-// "Focus" label, plus a dropdown of every circle. Clicking a row enters or
+// "Focus" label, plus a dropdown with the shared circle tree (search, recent). Clicking a row enters or
 // re-targets Focus Mode via onSelect. Self-contained — does not import
 // Explorer.tsx or FocusMode.tsx; those wire it in separately.
 export function FocusSwitcher({
@@ -16,6 +17,13 @@ export function FocusSwitcher({
   onSelect: (id: number) => void
 }) {
   const [open, setOpen] = useState(false)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  // close hides the list and puts focus back on the button (Esc or a pick),
+  // so focus does not fall to the page body.
+  const close = () => {
+    setOpen(false)
+    btnRef.current?.focus()
+  }
   const active = activeCircleId != null ? circles.find((c) => c.id === activeCircleId) : undefined
 
   // Escape closes the list (and only the list).
@@ -24,7 +32,7 @@ export function FocusSwitcher({
     function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape') return
       e.preventDefault()
-      setOpen(false)
+      close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -33,6 +41,7 @@ export function FocusSwitcher({
   return (
     <div className="relative">
       <button
+        ref={btnRef}
         onClick={() => setOpen((v) => !v)}
         title="Focus mode"
         aria-label="Focus mode"
@@ -48,7 +57,9 @@ export function FocusSwitcher({
               className="h-2.5 w-2.5 shrink-0 rounded-full"
               style={{ backgroundColor: active.color || '#737373' }}
             />
-            <span className="max-w-[10rem] truncate">{active.name}</span>
+            <span className="max-w-[10rem] truncate">
+              <bdi>{active.name}</bdi>
+            </span>
           </>
         ) : (
           <span>Focus</span>
@@ -76,29 +87,24 @@ export function FocusSwitcher({
             className="fixed inset-0 z-30"
             aria-hidden="true"
           />
-          <div className="absolute left-0 top-full z-40 mt-1 max-h-80 w-56 overflow-y-auto rounded-lg border border-neutral-700 bg-neutral-900 py-1 shadow-2xl shadow-black/60">
-            {circles.length === 0 && (
-              <div className="px-3 py-2 text-xs text-neutral-500">No circles yet.</div>
-            )}
-            {circles.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => {
-                  onSelect(c.id)
-                  setOpen(false)
-                }}
-                className={
-                  'flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition hover:bg-neutral-800 ' +
-                  (c.id === activeCircleId ? 'bg-neutral-800/70 text-neutral-100' : 'text-neutral-200')
-                }
-              >
-                <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: c.color || '#737373' }}
-                />
-                <span dir="auto" className="min-w-0 flex-1 truncate">{c.name}</span>
-              </button>
-            ))}
+          <div
+            role="dialog"
+            aria-label="Switch circle"
+            className="absolute start-0 top-full z-40 mt-1 flex max-h-[26rem] w-72 flex-col rounded-lg border border-neutral-700 bg-neutral-950 py-2 shadow-2xl shadow-black/60"
+          >
+            <CircleTree
+              circles={circles}
+              selectedId={activeCircleId}
+              showRecent
+              recordRecent
+              autoFocus
+              label="Switch circle"
+              onSelect={(id) => {
+                onSelect(id)
+                close()
+              }}
+              onEscape={close}
+            />
           </div>
         </>
       )}

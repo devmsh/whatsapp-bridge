@@ -18,6 +18,8 @@ import { CircleSettings } from './CircleSettings'
 import { TagChips, TagEditor } from './Tags'
 import { ProfileCard } from './ProfileCard'
 import { ExtractionsModal } from './Extractions'
+import { CircleTree } from './circles/CircleTree'
+import { descendantIds } from './circleTree'
 
 // Kind is the add-members picker mode; "all" searches groups + contacts together.
 type Kind = 'all' | MemberType
@@ -742,16 +744,11 @@ function AddMembers({
         type: 'contact',
         at: lastAt.get(c.jid) || 0,
       }))
-    const circleItems = (): Item[] =>
-      circles
-        .filter((c) => c.id !== circleId)
-        .map((c) => ({ ref: String(c.id), label: c.name, sub: 'Circle', type: 'circle', at: 0 }))
-
+    // Circles are picked from the shared tree below, not from this list.
     let list: Item[] = []
     if (kind === 'all') list = [...groupItems(), ...contactItems()]
     else if (kind === 'group') list = groupItems()
     else if (kind === 'contact') list = contactItems()
-    else list = circleItems()
 
     return list
       .filter((it) => !has.has(it.type + ':' + it.ref))
@@ -761,7 +758,19 @@ function AddMembers({
       )
       .sort((a, b) => b.at - a.at)
       .slice(0, 100)
-  }, [kind, q, groups, contacts, circles, circleId, has, nameMap, lastAt])
+  }, [kind, q, groups, contacts, has, nameMap, lastAt])
+
+  // Circles that cannot go inside this one: itself, the ones already inside,
+  // and the ones above it (that would make a loop).
+  const blocked = useMemo(() => {
+    const m = new Map<number, string>()
+    for (const c of circles) {
+      if (c.id === circleId) m.set(c.id, 'This circle')
+      else if (has.has('circle:' + c.id)) m.set(c.id, 'Already inside')
+      else if (descendantIds(circles, c.id).has(circleId)) m.set(c.id, 'It is above this circle')
+    }
+    return m
+  }, [circles, circleId, has])
 
   async function add(it: Item) {
     const key = it.type + ':' + it.ref
@@ -808,52 +817,68 @@ function AddMembers({
           ))}
         </div>
 
-        <div className="p-3">
-          <input
-            autoFocus
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={kind === 'all' ? 'Search groups & contacts' : `Search ${kind}s`}
-            className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm outline-none focus:border-neutral-500"
-          />
-        </div>
+        {kind === 'circle' ? (
+          <div className="flex min-h-0 flex-1 flex-col pt-3 pb-2">
+            <CircleTree
+              circles={circles}
+              disabled={blocked}
+              busy={new Set([...pending].filter((k) => k.startsWith('circle:')).map((k) => Number(k.slice(7))))}
+              autoFocus
+              label="Add a circle inside this one"
+              onSelect={(id) => add({ ref: String(id), label: '', sub: 'Circle', type: 'circle', at: 0 })}
+              onEscape={onClose}
+            />
+          </div>
+        ) : (
+          <>
+          <div className="p-3">
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={kind === 'all' ? 'Search groups & contacts' : `Search ${kind}s`}
+              className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm outline-none focus:border-neutral-500"
+            />
+          </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {items.length === 0 && (
-            <div className="p-4 text-center text-xs text-neutral-600">Nothing to add</div>
-          )}
-          {items.map((it) => (
-            <button
-              key={it.type + ':' + it.ref}
-              onClick={() => add(it)}
-              disabled={pending.has(it.type + ':' + it.ref)}
-              className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-neutral-800 disabled:opacity-40"
-            >
-              <span
-                className={
-                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ' +
-                  (it.type === 'group'
-                    ? 'bg-sky-600/30 text-sky-300'
-                    : it.type === 'circle'
-                      ? 'bg-purple-600/30 text-purple-300'
-                      : 'bg-neutral-700 text-neutral-200')
-                }
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+            {items.length === 0 && (
+              <div className="p-4 text-center text-xs text-neutral-600">Nothing to add</div>
+            )}
+            {items.map((it) => (
+              <button
+                key={it.type + ':' + it.ref}
+                onClick={() => add(it)}
+                disabled={pending.has(it.type + ':' + it.ref)}
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-neutral-800 disabled:opacity-40"
               >
-                {initial(it.label)}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span dir="auto" className="block truncate text-sm">
-                  {it.label}
+                <span
+                  className={
+                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ' +
+                    (it.type === 'group'
+                      ? 'bg-sky-600/30 text-sky-300'
+                      : it.type === 'circle'
+                        ? 'bg-purple-600/30 text-purple-300'
+                        : 'bg-neutral-700 text-neutral-200')
+                  }
+                >
+                  {initial(it.label)}
                 </span>
-                <span className="block truncate text-xs text-neutral-500">{it.sub}</span>
-              </span>
-              {it.at > 0 && (
-                <span className="shrink-0 text-xs text-neutral-500">{chatListTime(it.at)}</span>
-              )}
-              <span className="shrink-0 text-emerald-400">+</span>
-            </button>
-          ))}
-        </div>
+                <span className="min-w-0 flex-1">
+                  <span dir="auto" className="block truncate text-sm">
+                    {it.label}
+                  </span>
+                  <span className="block truncate text-xs text-neutral-500">{it.sub}</span>
+                </span>
+                {it.at > 0 && (
+                  <span className="shrink-0 text-xs text-neutral-500">{chatListTime(it.at)}</span>
+                )}
+                <span className="shrink-0 text-emerald-400">+</span>
+              </button>
+            ))}
+          </div>
+          </>
+        )}
       </div>
     </div>
   )

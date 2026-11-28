@@ -5,6 +5,7 @@ import { RemindDraft } from './RemindDraft'
 import { Avatar, Icon, TaskRow, Toast } from './TaskRow'
 import { TaskChips } from './TasksSidebar'
 import { TaskView } from './TaskView'
+import { descendantIds } from './circleTree'
 import {
   VIEW_TEXT,
   defaultGroup,
@@ -105,9 +106,14 @@ export function TasksView({
     saveCollapsed(next)
   }
 
+  // A parent circle shows its sub-circles' tasks too.
+  const scope = useMemo(
+    () => (selection.kind === 'circle' ? new Set([selection.id, ...descendantIds(circles, selection.id)]) : undefined),
+    [selection, circles],
+  )
   const list = useMemo(
-    () => acts.view.filter((t) => matchesView(t, selection) || acts.linger.has(t.id)),
-    [acts.view, acts.linger, selection],
+    () => acts.view.filter((t) => matchesView(t, selection, scope) || acts.linger.has(t.id)),
+    [acts.view, acts.linger, selection, scope],
   )
   const circleById = useMemo(() => new Map(circles.map((c) => [c.id, c])), [circles])
   const groups = useMemo(
@@ -240,7 +246,7 @@ export function TasksView({
     })
   }
 
-  const shown = list.filter((t) => !acts.linger.has(t.id) || matchesView(t, selection)).length
+  const shown = list.filter((t) => !acts.linger.has(t.id) || matchesView(t, selection, scope)).length
 
   return (
     <div className="@container relative flex h-full min-h-0">
