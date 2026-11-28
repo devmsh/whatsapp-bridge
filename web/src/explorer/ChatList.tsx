@@ -8,6 +8,7 @@ import { useChatWallpaper } from '../hooks/useChatWallpaper'
 import { useChatLabels } from '../hooks/useChatLabels'
 import { usePoll } from '../hooks/usePoll'
 import { WallpaperPicker } from './WallpaperPicker'
+import { CirclePickerModal } from './circles/CirclePicker'
 
 // ChatList shows the time-ordered list of chats. Search is handled by the
 // global SearchBar in the top bar — there's no per-list filter anymore.
@@ -517,10 +518,7 @@ export function ChatList({
           chatTitle={picking.title}
           circles={circles}
           onClose={() => setPicking(null)}
-          onAdded={() => {
-            setPicking(null)
-            onChanged()
-          }}
+          onChanged={onChanged}
         />
       )}
       {muting && (
@@ -787,206 +785,6 @@ function MuteDurationPicker({
         </div>
       </div>
     </div>
-  )
-}
-
-// CirclePickerModal shows a tree of circles + sub-circles with a checkbox
-// per row indicating whether the chat is a member. Clicking toggles
-// membership (add or remove). The chat (group or DM contact) goes through the
-// regular circle-members API.
-function CirclePickerModal({
-  jid,
-  chatTitle,
-  circles,
-  onClose,
-  onAdded,
-}: {
-  jid: string
-  chatTitle: string
-  circles: Circle[]
-  onClose: () => void
-  onAdded: () => void
-}) {
-  const [busy, setBusy] = useState<Set<number>>(new Set())
-  const [error, setError] = useState<string | null>(null)
-  // Locally-tracked member set so checkboxes flip instantly without a refetch.
-  const [memberIDs, setMemberIDs] = useState<Set<number> | null>(null)
-  const memberType: 'group' | 'contact' = jid.endsWith('@g.us') ? 'group' : 'contact'
-
-  // Fetch which circles this chat is already in.
-  useEffect(() => {
-    api
-      .circlesForMember(memberType, jid)
-      .then((cs) => setMemberIDs(new Set((cs || []).map((c) => c.id))))
-      .catch(() => setMemberIDs(new Set()))
-  }, [jid, memberType])
-
-  // Build the tree from parent_ids. A circle with no parent (or whose only
-  // parents are not in this circles set) is a root. Each circle appears under
-  // its FIRST listed parent so the user sees a clean tree even if a circle
-  // happens to be a member of multiple parents.
-  const tree = useMemo(() => buildCircleTree(circles), [circles])
-
-  async function toggle(c: Circle) {
-    if (busy.has(c.id) || !memberIDs) return
-    setBusy((b) => new Set(b).add(c.id))
-    setError(null)
-    const isMember = memberIDs.has(c.id)
-    try {
-      if (isMember) {
-        await api.removeCircleMember(c.id, memberType, jid)
-        setMemberIDs((s) => {
-          const n = new Set(s)
-          n.delete(c.id)
-          return n
-        })
-      } else {
-        await api.addCircleMember(c.id, memberType, jid)
-        setMemberIDs((s) => new Set(s).add(c.id))
-      }
-      onAdded()
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setBusy((b) => {
-        const n = new Set(b)
-        n.delete(c.id)
-        return n
-      })
-    }
-  }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-2xl border border-neutral-800 bg-neutral-950 p-4"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-3">
-          <div className="text-sm font-semibold">Circles</div>
-          <div dir="auto" className="truncate text-xs text-neutral-500">
-            {chatTitle}
-          </div>
-        </div>
-        {circles.length === 0 ? (
-          <p className="py-6 text-center text-sm text-neutral-500">
-            You don’t have any circles yet. Create one from the Circles tab.
-          </p>
-        ) : (
-          <div className="flex max-h-[60vh] flex-col overflow-y-auto">
-            {tree.map((node) => (
-              <CircleTreeRow
-                key={node.circle.id}
-                node={node}
-                depth={0}
-                memberIDs={memberIDs || new Set()}
-                busy={busy}
-                onToggle={toggle}
-              />
-            ))}
-          </div>
-        )}
-        {error && <div className="mt-2 text-xs text-red-400">{error}</div>}
-        <div className="mt-3 text-right">
-          <button
-            onClick={onClose}
-            className="rounded-lg border border-neutral-700 px-3 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-type CircleTreeNode = { circle: Circle; children: CircleTreeNode[] }
-
-function buildCircleTree(circles: Circle[]): CircleTreeNode[] {
-  const byID = new Map<number, Circle>()
-  circles.forEach((c) => byID.set(c.id, c))
-  const childrenOf = new Map<number, CircleTreeNode[]>()
-  const roots: CircleTreeNode[] = []
-  // Two-pass for stable ordering: first create empty nodes, then attach.
-  const nodes = new Map<number, CircleTreeNode>()
-  circles.forEach((c) => nodes.set(c.id, { circle: c, children: [] }))
-  for (const c of circles) {
-    const node = nodes.get(c.id)!
-    const parents = (c.parent_ids || []).filter((id) => byID.has(id))
-    if (parents.length === 0) {
-      roots.push(node)
-    } else {
-      // First parent only — keeps the display a clean tree.
-      const parentID = parents[0]
-      const arr = childrenOf.get(parentID) || []
-      arr.push(node)
-      childrenOf.set(parentID, arr)
-    }
-  }
-  for (const [parentID, kids] of childrenOf) {
-    const parent = nodes.get(parentID)
-    if (parent) parent.children = kids
-  }
-  return roots
-}
-
-function CircleTreeRow({
-  node,
-  depth,
-  memberIDs,
-  busy,
-  onToggle,
-}: {
-  node: CircleTreeNode
-  depth: number
-  memberIDs: Set<number>
-  busy: Set<number>
-  onToggle: (c: Circle) => void
-}) {
-  const c = node.circle
-  const isMember = memberIDs.has(c.id)
-  const isBusy = busy.has(c.id)
-  return (
-    <>
-      <button
-        onClick={() => onToggle(c)}
-        disabled={isBusy}
-        style={{ paddingLeft: 8 + depth * 16 }}
-        className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition hover:bg-neutral-900 disabled:opacity-50"
-      >
-        <span
-          className={
-            'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ' +
-            (isMember
-              ? 'border-emerald-500 bg-emerald-500 text-neutral-950'
-              : 'border-neutral-600')
-          }
-        >
-          {isMember ? '✓' : ''}
-        </span>
-        <span
-          className="h-3 w-3 shrink-0 rounded-full"
-          style={{ backgroundColor: c.color || '#737373' }}
-        />
-        <span dir="auto" className="min-w-0 flex-1 truncate text-neutral-200">
-          {c.name}
-        </span>
-        {isBusy && <span className="text-xs text-neutral-500">…</span>}
-      </button>
-      {node.children.map((child) => (
-        <CircleTreeRow
-          key={child.circle.id}
-          node={child}
-          depth={depth + 1}
-          memberIDs={memberIDs}
-          busy={busy}
-          onToggle={onToggle}
-        />
-      ))}
-    </>
   )
 }
 
