@@ -93,9 +93,13 @@ export function ProfileCard({
   if (!loaded) return null
 
   const desc = profile?.description || ''
-  const hasDesc = desc && profile?.status !== 'empty'
+  // A failed run has no purpose to show (the error text is never content).
+  // Older rows saved the model error as the text with status "ok": the
+  // bridge clears them on start, and this check hides them until then.
+  const failed = profile?.status === 'error' || (profile?.source !== 'manual' && /^\s*(Claude Code returned an error|query failed|Failed to authenticate)/.test(desc))
+  const hasDesc = desc && profile?.status !== 'empty' && !failed
   const sourceBadge =
-    profile?.source === 'manual' ? 'Edited' : profile?.status === 'error' ? 'Failed' : 'Auto'
+    profile?.source === 'manual' ? 'Edited' : failed ? 'Not ready' : 'Auto'
 
   return (
     // WhatsApp has no bar here, so this one earns its place by being quiet:
@@ -157,7 +161,7 @@ export function ProfileCard({
           ) : (
             <div>
               <p dir="auto" className="whitespace-pre-wrap leading-relaxed text-neutral-300">
-                {hasDesc ? desc : <span className="text-neutral-600">No description yet.</span>}
+                {hasDesc ? desc : <span className="text-neutral-600">{failed ? 'Not ready yet.' : 'No description yet.'}</span>}
               </p>
               {profile?.status === 'error' && profile.error && (
                 <p className="mt-1 text-[11px] text-red-400">Error: {profile.error}</p>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Circle, type Meeting, type MeetingChange, type MeetingItem } from '../api'
-import { descendantIds, flattenCircleTree } from './circleTree'
+import { descendantIds } from './circleTree'
+import { CircleFilterPill } from './circles/CircleFilterPill'
 import { CircleChipLink, openCircle } from './circles/CircleLinks'
 
 // The Meetings screen: a list on the left of the main pane, one meeting open on
@@ -781,7 +782,12 @@ export function MeetingsView({
   useEffect(() => {
     api.circles().then((cs) => setCircles(cs || [])).catch(() => setCircles([]))
   }, [])
-  const circleOptions = useMemo(() => flattenCircleTree(circles), [circles])
+  // Only circles with a meeting (and the parents above them) in the picker.
+  const circlesWithMeetings = useMemo(() => {
+    const out = new Set<number>()
+    for (const m of allMeetings) for (const c of m.circles || []) out.add(c.id)
+    return out
+  }, [allMeetings])
   const meetings = useMemo(() => {
     if (circleId == null) return allMeetings
     const scope = new Set([circleId, ...descendantIds(circles, circleId)])
@@ -1015,32 +1021,25 @@ export function MeetingsView({
             {pending > 0 && ` · ${pending} to review`}
           </div>
         </header>
-        {circleOptions.length > 0 && (
+        {circles.length > 0 && (
           <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2">
-            <label htmlFor="meetings-circle" className="text-xs text-neutral-400">
-              Circle
-            </label>
-            <select
-              id="meetings-circle"
-              value={circleId ?? ''}
-              onChange={(e) => {
+            {/* The same nested, searchable circle picker as Tasks and Chats. */}
+            <CircleFilterPill
+              circles={circles}
+              value={circleId}
+              what="meetings"
+              only={circlesWithMeetings}
+              onChange={(id) => {
                 autoScroll.current = true
-                setCircleId(e.target.value ? Number(e.target.value) : null)
+                setCircleId(id)
               }}
-              className="min-w-0 flex-1 rounded-md border border-neutral-800 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-emerald-600"
-            >
-              <option value="">All circles</option>
-              {circleOptions.map((o) => (
-                <option key={o.id + ':' + o.label} value={o.id}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            />
+            <span className="flex-1" />
             {circleId != null && (
               <button
                 onClick={() => (onOpenCircle ?? openCircle)(circleId)}
                 title="Open this circle"
-                className="shrink-0 text-xs text-emerald-600 hover:text-emerald-700 hover:underline"
+                className="shrink-0 text-xs text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400"
               >
                 Open ›
               </button>

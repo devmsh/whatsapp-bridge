@@ -333,8 +333,14 @@ func (s *Server) regenerateCircleDigest(id int64, jids []string, existing *db.Ci
 	if line := lastJSONLine(out); line != nil {
 		json.Unmarshal(line, &res)
 	}
+	// A model error can come back as the "summary". Never save it as the
+	// briefing: keep the old briefing and its watermark, try again later.
+	if db.IsModelError(res.Summary) {
+		fmt.Printf("circle-digest: model error for circle %d: %.120s\n", id, res.Summary)
+		return
+	}
 	for i := range signalChats {
-		if n, ok := res.SignalSummaries[signalChats[i].JID]; ok {
+		if n, ok := res.SignalSummaries[signalChats[i].JID]; ok && !db.IsModelError(n) {
 			signalChats[i].Narrative = strings.TrimSpace(n)
 		}
 	}

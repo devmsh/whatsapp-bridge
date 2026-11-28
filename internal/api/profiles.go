@@ -247,6 +247,12 @@ func (m *ProfileManager) generate(entityType, ref string) {
 		json.Unmarshal(line, &res)
 	}
 	desc := strings.TrimSpace(res.Description)
+	// A model error can come back as the "description". Never save it as
+	// the purpose: keep the status "error" and show nothing.
+	if db.IsModelError(desc) {
+		store.SaveProfileResult(entityType, ref, "", db.ProfileError, desc, msgCount)
+		return
+	}
 	if err != nil && desc == "" {
 		store.SaveProfileResult(entityType, ref, "", db.ProfileError, err.Error(), msgCount)
 		return

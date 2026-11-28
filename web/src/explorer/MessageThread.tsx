@@ -1692,6 +1692,8 @@ function Composer({
   // of the composer; click toggles, click-outside / Esc closes (handled
   // inside EmojiPicker so the textarea keeps its own keydown wiring clean).
   const [emojiOpen, setEmojiOpen] = useState(false)
+  // Narrow chat only: the tool buttons row is open (the "+" button).
+  const [toolsOpen, setToolsOpen] = useState(false)
   // Sticker-tray popover toggle. Picks a server-path sticker from
   // /api/v2/stickers/recent and fires api.send with sticker:true.
   const [stickerTrayOpen, setStickerTrayOpen] = useState(false)
@@ -2520,7 +2522,31 @@ function Composer({
               e.target.value = ''
             }}
           />
-          <div className="flex items-end gap-2">
+          {/* Narrow chat (a "chat" container under 560px, like the circle
+              side panel): the tool buttons hide behind one "+" button and
+              open as their own row above the text box, so the text box keeps
+              the free width. A full-width chat looks the same as before. */}
+          <div className="flex items-end gap-2 @max-[560px]/chat:flex-wrap">
+            <button
+              onClick={() => setToolsOpen((v) => !v)}
+              title={toolsOpen ? 'Hide tools' : 'More tools'}
+              aria-label={toolsOpen ? 'Hide tools' : 'More tools'}
+              aria-expanded={toolsOpen}
+              className={
+                'hidden h-10 w-10 shrink-0 items-center justify-center rounded-full text-xl leading-none transition @max-[560px]/chat:flex ' +
+                (toolsOpen ? 'bg-neutral-800 text-neutral-100' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200')
+              }
+            >
+              {toolsOpen ? '×' : '+'}
+            </button>
+            <div
+              className={
+                'contents ' +
+                (toolsOpen
+                  ? '@max-[560px]/chat:order-first @max-[560px]/chat:flex @max-[560px]/chat:basis-full @max-[560px]/chat:flex-wrap @max-[560px]/chat:gap-1'
+                  : '@max-[560px]/chat:hidden')
+              }
+            >
             <button
               onClick={() => fileRef.current?.click()}
               disabled={!!editingMsg}
@@ -2698,7 +2724,8 @@ function Composer({
                 <line x1="18" y1="20" x2="18" y2="14" />
               </svg>
             </button>
-            <div className="relative flex-1">
+            </div>
+            <div className="relative min-w-0 flex-1">
               {mention && filteredParticipants.length > 0 && (
                 <MentionPicker
                   participants={filteredParticipants}
