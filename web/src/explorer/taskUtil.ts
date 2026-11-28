@@ -155,6 +155,20 @@ export function setItemDone(desc: string, n: number, done: boolean): string {
     .join('\n')
 }
 
+// toggleItemInDesc marks one item line done or not done. It finds the line by
+// its text (the scanner may have added lines since the page loaded), and
+// falls back to the n-th item line.
+export function toggleItemInDesc(desc: string, item: Item, n: number, done: boolean): string {
+  const lines = desc.split('\n')
+  const idx = lines.findIndex((l) => {
+    const tr = l.trim()
+    return tr.startsWith('- ') && tr.slice(2).replace(/^\[(x|X)\]\s*/, '').trim() === item.text.trim()
+  })
+  if (idx < 0) return setItemDone(desc, n, done)
+  lines[idx] = '- ' + (done ? '[x] ' : '') + item.text.trim()
+  return lines.join('\n')
+}
+
 // itemMessages maps each item to its evidence message. The extractor links
 // one evidence message per item, in item order, so when the counts match the
 // n-th evidence message is the n-th item's source.
@@ -175,6 +189,7 @@ export function isMine(jid: string, me: Me | null): boolean {
 
 // dmFor finds the DM chat for a person JID, in whichever form the chat list
 // knows it (phone or LID).
+// '' means there is no chat with this person yet.
 export function dmFor(jid: string, contacts: Contact[], chats: Chat[]): string {
   if (!jid) return ''
   const has = (j: string) => chats.some((c) => c.jid === j)
@@ -188,7 +203,7 @@ export function dmFor(jid: string, contacts: Contact[], chats: Chat[]): string {
     c?.lid ? (c.lid.includes('@') ? c.lid : c.lid + '@lid') : '',
     jid.endsWith('@s.whatsapp.net') ? jid : '',
   ].filter(Boolean)
-  return forms.find(has) || forms[0] || jid
+  return forms.find(has) || ''
 }
 
 // remindText builds the reminder draft. Arabic when most titles are Arabic.
@@ -237,6 +252,7 @@ export function groupTasks(
   by: GroupBy,
   dir: SortDir,
   circleName: (id: number) => { name: string; color?: string } | null,
+  me?: Me | null,
 ): TaskGroup[] {
   const sign = dir === 'newest' ? -1 : 1
   const sorted = [...tasks].sort((a, b) => sign * (requestedAt(a) - requestedAt(b)) || b.id - a.id)
@@ -244,9 +260,9 @@ export function groupTasks(
   for (const t of sorted) {
     let key: string, label: string, color: string | undefined, person: TaskGroup['person']
     if (by === 'person') {
-      const p = personOf(t)
+      const p = personOf(t, me)
       key = 'p:' + (p.jid || p.name)
-      label = p.name
+      label = p.name === 'me' ? 'Me' : p.name
       person = { name: p.name, jid: p.jid }
     } else if (by === 'chat') {
       key = 'c:' + t.origin_chat_jid

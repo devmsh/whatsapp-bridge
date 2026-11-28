@@ -10,7 +10,7 @@ import {
   type TaskStatus,
 } from '../api'
 import { clockTime, jidUser, mediaURL } from './format'
-import { Avatar, DoneCircle, Icon } from './TaskRow'
+import { Avatar, DoneCircle, Icon, Toast } from './TaskRow'
 import {
   KIND_BADGE,
   KIND_LABEL,
@@ -20,7 +20,7 @@ import {
   itemMessages,
   parseItems,
   requestedAt,
-  setItemDone,
+  toggleItemInDesc,
   shortDate,
 } from './taskUtil'
 
@@ -106,18 +106,41 @@ export function TaskView({
   }, [msgs])
   const others = msgs.filter((m) => !SOURCE_ROLES.has(m.role))
 
-  async function patch(body: Parameters<typeof api.updateTask>[1]) {
-    await api.updateTask(taskId, body)
+  // safe runs a write, then reloads. A failed write shows a small error.
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    if (!err) return
+    const id = window.setTimeout(() => setErr(''), 6000)
+    return () => window.clearTimeout(id)
+  }, [err])
+  async function safe(fn: () => Promise<unknown>, after?: () => void) {
+    try {
+      await fn()
+      after?.()
+    } catch (e) {
+      setErr('Could not save: ' + (e as Error).message)
+    }
     await reload()
     onChanged()
   }
+  const patch = (body: Parameters<typeof api.updateTask>[1]) => safe(() => api.updateTask(taskId, body))
+
+  // toggleItem reads the task again first, so an item the scanner just added
+  // is not lost when the description is written back.
+  const toggleItem = (it: ReturnType<typeof parseItems>[number], i: number) =>
+    safe(async () => {
+      const fresh = await api.getTask(taskId)
+      const desc = fresh.task.description
+      await api.updateTask(taskId, { description: toggleItemInDesc(desc, it, i, !it.done) })
+    })
 
   const shell = (body: React.ReactNode) => (
     <aside
       aria-label="Task details"
-      className="absolute inset-0 z-20 flex min-h-0 flex-col bg-neutral-950 @3xl:static @3xl:w-[400px] @3xl:shrink-0 @3xl:border-s @3xl:border-neutral-800"
+      className="absolute inset-0 z-20 flex min-h-0 flex-col bg-neutral-950 @3xl:relative @3xl:w-[400px] @3xl:shrink-0 @3xl:border-s @3xl:border-neutral-800"
     >
       {body}
+      {err && <Toast msg={err} />}
     </aside>
   )
 
@@ -245,13 +268,12 @@ export function TaskView({
           <span className="text-neutral-400">Status</span>
           <span>
             <select
-              value={task.status}
+              value={task.status === 'in_progress' ? 'open' : task.status}
               onChange={(e) => patch({ status: e.target.value as TaskStatus })}
               className={pickCls}
               aria-label="Status"
             >
               <option value="open">Open</option>
-              <option value="in_progress">Doing</option>
               <option value="done">Done</option>
               {task.status === 'cancelled' && <option value="cancelled">Cancelled</option>}
             </select>
@@ -293,11 +315,7 @@ export function TaskView({
               >
                 <span dir="auto">{c.name}</span>
                 <button
-                  onClick={async () => {
-                    await api.removeTaskCircle(taskId, c.id)
-                    await reload()
-                    onChanged()
-                  }}
+                  onClick={() => safe(() => api.removeTaskCircle(taskId, c.id))}
                   aria-label={'Remove from ' + c.name}
                   className="opacity-70 hover:opacity-100"
                 >
@@ -319,11 +337,9 @@ export function TaskView({
                     .map((c) => (
                       <button
                         key={c.id}
-                        onClick={async () => {
+                        onClick={() => {
                           setAddingCircle(false)
-                          await api.addTaskCircle(taskId, c.id)
-                          await reload()
-                          onChanged()
+                          void safe(() => api.addTaskCircle(taskId, c.id))
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-neutral-900"
                       >
@@ -349,7 +365,7 @@ export function TaskView({
                   <DoneCircle
                     small
                     done={it.done}
-                    onClick={() => patch({ description: setItemDone(task.description, i, !it.done) })}
+                    onClick={() => toggleItem(it, i)}
                   />
                   <span dir="auto" className={'flex-1 text-start ' + (it.done ? 'text-neutral-500 line-through' : 'text-neutral-100')}>
                     {it.text}
@@ -407,11 +423,11 @@ export function TaskView({
                   </div>
                 </button>
                 <button
-                  onClick={async () => {
-                    await api.unlinkTaskMessage(taskId, { chat_jid: m.chat_jid, message_id: m.message_id, role: m.role })
-                    await reload()
-                    onChanged()
-                  }}
+                  onClick={() =>
+                    safe(() =>
+                      api.unlinkTaskMessage(taskId, { chat_jid: m.chat_jid, message_id: m.message_id, role: m.role }),
+                    )
+                  }
                   className="text-xs text-neutral-500 opacity-0 hover:text-red-500 group-hover:opacity-100"
                   title="Unlink this message"
                 >
@@ -425,7 +441,12 @@ export function TaskView({
           <button
             onClick={async () => {
               if (!confirm(`Delete the task "${task.title}" for good? This cannot be undone.`)) return
-              await api.deleteTask(taskId)
+              try {
+                await api.deleteTask(taskId)
+              } catch (e) {
+                setErr('Could not delete: ' + (e as Error).message)
+                return
+              }
               onChanged()
               onDeleted()
             }}

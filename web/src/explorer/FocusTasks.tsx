@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react'
-import { api, type Chat, type Circle, type Contact, type Me, type Task } from '../api'
+import type { Chat, Circle, Contact, Me, Task } from '../api'
 import { TasksView } from './TasksView'
 
 // FocusTasks is the Tasks list scoped to one circle, inside Focus mode.
@@ -11,6 +10,7 @@ export function FocusTasks({
   circles,
   chats,
   contacts,
+  me,
   nameMap,
   onOpenTask,
   onOpenChat,
@@ -21,15 +21,12 @@ export function FocusTasks({
   circles: Circle[]
   chats: Chat[]
   contacts: Contact[]
+  me: Me | null
   nameMap: Map<string, string>
   onOpenTask: (id: number) => void
   onOpenChat: (jid: string, draft?: string) => void
   onChanged: () => void
 }) {
-  const [me, setMe] = useState<Me | null>(null)
-  useEffect(() => {
-    api.me().then(setMe).catch(() => {})
-  }, [])
   return (
     <TasksView
       selection={{ kind: 'circle', id: circleId }}

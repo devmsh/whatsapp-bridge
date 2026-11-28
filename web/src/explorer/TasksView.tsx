@@ -92,8 +92,8 @@ export function TasksView({
   )
   const circleById = useMemo(() => new Map(circles.map((c) => [c.id, c])), [circles])
   const groups = useMemo(
-    () => groupTasks(list, groupBy, sortDir, (id) => circleById.get(id) || null),
-    [list, groupBy, sortDir, circleById],
+    () => groupTasks(list, groupBy, sortDir, (id) => circleById.get(id) || null, me),
+    [list, groupBy, sortDir, circleById, me],
   )
 
   const view = selection.kind === 'view' ? selection.view : null
@@ -133,6 +133,8 @@ export function TasksView({
       setCreating(false)
       onChanged()
       onSelectTask(t.id)
+    } catch (e) {
+      acts.setToast({ msg: 'Could not add the task: ' + (e as Error).message })
     } finally {
       setBusy(false)
     }

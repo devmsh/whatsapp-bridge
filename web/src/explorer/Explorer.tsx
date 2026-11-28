@@ -271,14 +271,24 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   }, [])
 
   // Open task count of the open chat, for the "Tasks N" pill.
+  // After a chat switch, the panel closes when the new chat has no tasks.
+  const chatSwitchedRef = useRef(false)
   const loadChatTaskCount = useCallback(() => {
     if (!selected) return
     api
       .taskCounts(selected)
-      .then((c) => setChatTaskCount((c.on_me || 0) + (c.asked_by_me || 0) + (c.team_client || 0)))
+      .then((c) => {
+        const n = (c.on_me || 0) + (c.asked_by_me || 0) + (c.team_client || 0)
+        setChatTaskCount(n)
+        if (chatSwitchedRef.current && n === 0) setChatTasksOpen(false)
+        chatSwitchedRef.current = false
+      })
       .catch(() => {})
   }, [selected])
-  useEffect(() => setChatTaskCount(0), [selected])
+  useEffect(() => {
+    setChatTaskCount(0)
+    chatSwitchedRef.current = true
+  }, [selected])
   usePoll(loadChatTaskCount, 60_000, [loadChatTaskCount, taskVersion])
 
   const reloadTags = useCallback(() => {
@@ -839,6 +849,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         chatDrafts={chatDrafts}
         consumeChatDraft={consumeChatDraft}
         allTasks={allTasks}
+        me={me}
         initialManaging={focusManagingIntent}
         pendingJumpId={pendingJumpId}
         onJumpHandled={() => setPendingJumpId(null)}
@@ -1353,7 +1364,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             onOpenMessage={openTaskMessage}
           />
         ) : selected ? (
-          <div className="relative flex h-full min-h-0">
+          <div className="@container/chat relative flex h-full min-h-0">
           <div className="min-w-0 flex-1">
           <MessageThread
             jid={selected}

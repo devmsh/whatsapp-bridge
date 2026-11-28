@@ -220,12 +220,6 @@ export function TaskRow({
                   </span>
                 </>
               )}
-              {t.status === 'in_progress' && (
-                <>
-                  <Dot />
-                  <span>Doing</span>
-                </>
-              )}
             </span>
             {due && (
               <span className={due.late ? 'font-semibold ' + RED_TEXT : 'text-neutral-400'}>{due.text}</span>

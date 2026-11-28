@@ -48,7 +48,8 @@ export function RemindDraft({
             className="mt-2 min-h-[150px] w-full resize-y rounded-lg border border-neutral-700 bg-neutral-900 p-2.5 text-[13px] text-neutral-100 outline-none focus:border-emerald-600"
           />
         </div>
-        <div className="flex justify-end gap-2 px-4 pb-3.5 pt-2.5">
+        <div className="flex items-center justify-end gap-2 px-4 pb-3.5 pt-2.5">
+          {!canOpen && <span className="me-auto text-xs text-neutral-500">No chat with this person yet</span>}
           <button
             onClick={onClose}
             className="rounded-md border border-neutral-700 px-2.5 py-1 text-[12.5px] text-neutral-200 hover:bg-neutral-900"
@@ -58,7 +59,6 @@ export function RemindDraft({
           <button
             disabled={!canOpen || !text.trim()}
             onClick={() => onOpenInChat(text)}
-            title={canOpen ? '' : 'No chat with this person yet'}
             className="inline-flex items-center gap-1.5 rounded-md border border-emerald-600 bg-emerald-600 px-2.5 py-1 text-[12.5px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 [&>svg]:h-3.5 [&>svg]:w-3.5"
           >
             {Icon.chat}

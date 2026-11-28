@@ -7,6 +7,10 @@ import { Icon, TaskRow, Toast } from './TaskRow'
 import { TaskView } from './TaskView'
 import { dmFor, isOpen, requestedAt } from './taskUtil'
 
+// One shared empty list, so the actions hook does not see a new list on
+// every render while loading.
+const EMPTY: Task[] = []
+
 // ChatTasksPanel is the side panel behind the "Tasks N" pill in a chat
 // header. It lists the tasks made in this chat and the tasks from other
 // chats with a message linked here, with the same rows and actions as the
@@ -57,7 +61,7 @@ export function ChatTasksPanel({
     void load()
     onChanged()
   }
-  const acts = useTaskActions(tasks || [], changed)
+  const acts = useTaskActions(tasks || EMPTY, changed)
   const live = acts.view.filter((t) => t.review_status !== 'rejected' || acts.linger.has(t.id))
   const inTab = (t: Task) => acts.linger.has(t.id) || (tab === 'open' ? isOpen(t) : t.status === 'done')
   const byDate = (a: Task, b: Task) => requestedAt(b) - requestedAt(a)
@@ -75,11 +79,15 @@ export function ChatTasksPanel({
 
   async function create() {
     if (!newTitle.trim()) return
-    const t = await api.createTask({ title: newTitle.trim(), origin_chat_jid: jid })
-    setNewTitle('')
-    setCreating(false)
-    changed()
-    setDetail(t.id)
+    try {
+      const t = await api.createTask({ title: newTitle.trim(), origin_chat_jid: jid })
+      setNewTitle('')
+      setCreating(false)
+      changed()
+      setDetail(t.id)
+    } catch (e) {
+      acts.setToast({ msg: 'Could not add the task: ' + (e as Error).message })
+    }
   }
 
   const section = (label: string, list: Task[], showChat: boolean) =>
@@ -110,13 +118,13 @@ export function ChatTasksPanel({
   return (
     <aside
       aria-label="Tasks of this chat"
-      className="@container absolute inset-0 z-20 flex min-h-0 flex-col bg-neutral-950 md:relative md:w-[380px] md:shrink-0 md:border-s md:border-neutral-800"
+      className="@container absolute inset-y-0 end-0 z-20 flex min-h-0 w-full flex-col border-s sm:max-w-[380px] border-neutral-800 bg-neutral-950 shadow-[0_0_24px_rgba(0,0,0,.18)] @[880px]/chat:relative @[880px]/chat:w-[340px] @[880px]/chat:shrink-0 @[880px]/chat:shadow-none"
     >
       <div className="flex items-start gap-2 border-b border-neutral-800 px-4 py-3">
         <button
           onClick={onClose}
           aria-label="Back to the chat"
-          className="rounded-md p-1 text-neutral-400 hover:bg-neutral-900 md:hidden [&>svg]:h-4 [&>svg]:w-4"
+          className="rounded-md p-1 text-neutral-400 hover:bg-neutral-900 sm:hidden [&>svg]:h-4 [&>svg]:w-4"
         >
           {Icon.back}
         </button>
@@ -129,7 +137,7 @@ export function ChatTasksPanel({
         <button
           onClick={onClose}
           aria-label="Close"
-          className="hidden rounded-md p-1 text-neutral-400 hover:bg-neutral-900 md:block [&>svg]:h-4 [&>svg]:w-4"
+          className="hidden rounded-md p-1 text-neutral-400 hover:bg-neutral-900 sm:block [&>svg]:h-4 [&>svg]:w-4"
         >
           {Icon.x}
         </button>
