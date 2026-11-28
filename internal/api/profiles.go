@@ -139,6 +139,11 @@ func (m *ProfileManager) queued() int {
 // Manual profiles are left alone.
 func (m *ProfileManager) EnqueueStale() {
 	cutoff := db.ProfileStaleCutoff()
+	retryCutoff := db.ProfileErrorRetryCutoff()
+	// A failed run is tried again after a short wait (not after 7 days).
+	retry := func(p *db.Profile) bool {
+		return p.Status == db.ProfileError && p.UpdatedAt < retryCutoff
+	}
 	store := m.s.store
 	counts := store.ChatMessageCounts()
 	existing := store.AllProfiles()
@@ -165,7 +170,7 @@ func (m *ProfileManager) EnqueueStale() {
 			return
 		}
 		// Has content: generate if new, was empty before, pending, or time-stale.
-		if p == nil || p.Status == db.ProfileEmpty || p.Status == db.ProfilePending || p.GeneratedAt < cutoff {
+		if p == nil || p.Status == db.ProfileEmpty || p.Status == db.ProfilePending || retry(p) || p.GeneratedAt < cutoff {
 			m.enqueue(entityType, ref)
 		}
 	}
@@ -200,7 +205,7 @@ func (m *ProfileManager) EnqueueStale() {
 			if p != nil && p.Source == "manual" {
 				continue
 			}
-			if p == nil || p.Status == db.ProfilePending || p.GeneratedAt < cutoff {
+			if p == nil || p.Status == db.ProfilePending || retry(p) || p.GeneratedAt < cutoff {
 				m.enqueue(db.ProfileCircle, ref)
 			}
 		}
@@ -248,13 +253,14 @@ func (m *ProfileManager) generate(entityType, ref string) {
 	}
 	desc := strings.TrimSpace(res.Description)
 	// A model error can come back as the "description". Never save it as
-	// the purpose: keep the status "error" and show nothing.
+	// the purpose. Mark the run "error" but keep the old purpose; the
+	// refresh scan tries again after a short wait.
 	if db.IsModelError(desc) {
-		store.SaveProfileResult(entityType, ref, "", db.ProfileError, desc, msgCount)
+		store.SaveProfileError(entityType, ref, desc, msgCount)
 		return
 	}
 	if err != nil && desc == "" {
-		store.SaveProfileResult(entityType, ref, "", db.ProfileError, err.Error(), msgCount)
+		store.SaveProfileError(entityType, ref, err.Error(), msgCount)
 		return
 	}
 	if desc == "" || desc == "INSUFFICIENT" {

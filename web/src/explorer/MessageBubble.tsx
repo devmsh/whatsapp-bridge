@@ -514,7 +514,12 @@ function BubbleActions({
 
   // Always-visible cluster while the picker is open — otherwise it fades out
   // the moment you move the cursor toward the popover.
-  const visibility = pickerOpen ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100'
+  // In a narrow chat the cluster floats over the message above, so when it
+  // is hidden it must also be "invisible": an element with opacity 0 still
+  // takes clicks and hover.
+  const visibility = pickerOpen
+    ? 'opacity-100'
+    : 'opacity-0 group-hover/row:opacity-100 @max-[560px]/chat:invisible @max-[560px]/chat:group-hover/row:visible'
 
   return (
     <div

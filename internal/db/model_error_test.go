@@ -62,3 +62,24 @@ func TestClearModelErrors(t *testing.T) {
 		t.Errorf("second run changed %d rows", p+d)
 	}
 }
+
+func TestSaveProfileErrorKeepsPurpose(t *testing.T) {
+	st := newTestStore(t)
+	st.SaveProfileResult("group", "a", "Team chat for the launch.", db.ProfileOK, "", 3)
+	before, _ := st.GetProfile("group", "a")
+	if err := st.SaveProfileError("group", "a", "Claude Code returned an error result: limit", 5); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := st.GetProfile("group", "a")
+	if a.Description != "Team chat for the launch." || a.Status != db.ProfileError || a.Error == "" {
+		t.Errorf("purpose not kept: %+v", a)
+	}
+	if a.GeneratedAt != before.GeneratedAt {
+		t.Errorf("generated_at changed: %d -> %d", before.GeneratedAt, a.GeneratedAt)
+	}
+	// A new row starts empty.
+	st.SaveProfileError("group", "b", "query failed: boom", 2)
+	if b, _ := st.GetProfile("group", "b"); b == nil || b.Description != "" || b.Status != db.ProfileError {
+		t.Errorf("new error row: %+v", b)
+	}
+}

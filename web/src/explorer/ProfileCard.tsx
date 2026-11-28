@@ -93,10 +93,12 @@ export function ProfileCard({
   if (!loaded) return null
 
   const desc = profile?.description || ''
-  // A failed run has no purpose to show (the error text is never content).
+  // The error text is never content. A failed run keeps the old purpose
+  // (if there was one), so it is "failed" only when there is no purpose.
   // Older rows saved the model error as the text with status "ok": the
   // bridge clears them on start, and this check hides them until then.
-  const failed = profile?.status === 'error' || (profile?.source !== 'manual' && /^\s*(Claude Code returned an error|query failed|Failed to authenticate)/.test(desc))
+  const isErrorText = profile?.source !== 'manual' && /^\s*(Claude Code returned an error|query failed|Failed to authenticate)/.test(desc)
+  const failed = isErrorText || (profile?.status === 'error' && !desc.trim())
   const hasDesc = desc && profile?.status !== 'empty' && !failed
   const sourceBadge =
     profile?.source === 'manual' ? 'Edited' : failed ? 'Not ready' : 'Auto'
@@ -163,9 +165,6 @@ export function ProfileCard({
               <p dir="auto" className="whitespace-pre-wrap leading-relaxed text-neutral-300">
                 {hasDesc ? desc : <span className="text-neutral-600">{failed ? 'Not ready yet.' : 'No description yet.'}</span>}
               </p>
-              {profile?.status === 'error' && profile.error && (
-                <p className="mt-1 text-[11px] text-red-400">Error: {profile.error}</p>
-              )}
               <div className="mt-1.5 flex gap-2">
                 <button
                   onClick={() => {

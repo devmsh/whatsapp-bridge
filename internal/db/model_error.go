@@ -39,7 +39,8 @@ func modelErrorWhere(col string) (string, []any) {
 
 // ClearModelErrors removes model error text that was saved as content:
 //   - a profile (purpose) keeps its row, but the text moves to the error
-//     field and the status becomes "error" (the UI shows nothing);
+//     field and the status becomes "error" (the UI shows "Not ready yet."
+//     and the refresh scan tries it again after a short wait);
 //   - a circle briefing row is deleted, so the next refresh writes a new one.
 //
 // It is safe to run on every start. It returns how many rows it changed.
