@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, type Chat, type Circle } from '../api'
+import { api, type Chat, type ChatCirclesInfo, type Circle } from '../api'
 import { chatListTime, chatTitle, isGroup, previewText } from './format'
 import { ChatAvatar } from './ChatAvatar'
 import { ContextMenu, type MenuItem } from './ContextMenu'
@@ -10,7 +10,7 @@ import { usePoll } from '../hooks/usePoll'
 import { WallpaperPicker } from './WallpaperPicker'
 import { CirclePickerModal } from './circles/CirclePicker'
 import { CircleFilterPill } from './circles/CircleFilterPill'
-import { useCircleChatMap } from './circles/CircleLinks'
+import { chatInScope } from './circles/focusScope'
 import { descendantIds } from './circleTree'
 
 // ChatList shows the time-ordered list of chats. Search is handled by the
@@ -22,6 +22,8 @@ export function ChatList({
   chats,
   nameMap,
   circles,
+  focus,
+  chatCircles,
   selected,
   view,
   onView,
@@ -32,6 +34,10 @@ export function ChatList({
   chats: Chat[]
   nameMap: Map<string, string>
   circles: Circle[]
+  /** Focus is on: show only this circle's chats (and its sub-circles'). */
+  focus?: { id: number; name: string; scope: Set<number> } | null
+  /** The circles of every chat (hidden chats left out), from Explorer. */
+  chatCircles: Record<string, ChatCirclesInfo>
   selected: string | null
   /** Which list is showing. Controlled by the sidebar, because "Archived" is
       a destination there now rather than a row inside the list. */
@@ -70,9 +76,15 @@ export function ChatList({
   useEffect(() => {
     if (labelFilter && !chatLabels.some((l) => l.id === labelFilter)) setLabelFilter(null)
   }, [labelFilter, chatLabels])
-  // Circles of every chat (hidden chats left out): the dot on a row and the
-  // Circle filter. Reloads when the circles change (after an edit).
-  const chatCircles = useCircleChatMap(circles)
+  // chatCircles: the circles of every chat (hidden chats left out), for the
+  // dot on a row, the Circle filter and Focus. Explorer loads it.
+  //
+  // Focus: only the Focus circle's chats. "Show all" is a quick look at every
+  // chat while Focus stays on; it ends when Focus changes.
+  const [peekAll, setPeekAll] = useState(false)
+  const focusId = focus?.id ?? null
+  useEffect(() => setPeekAll(false), [focusId])
+  const focusScope = focus && !peekAll ? focus.scope : null
   const circleById = useMemo(() => new Map(circles.map((c) => [c.id, c] as const)), [circles])
   // Filter the list to one circle and its sub-circles. A shared DM (the
   // person is in several circles) belongs to none, like on the circle home.
@@ -173,6 +185,13 @@ export function ChatList({
     return { archivedRows, normalRows }
   }, [chats, nameMap])
 
+  // Focus first: the pills, their counts and "Mark all read" then all work
+  // on the Focus circle's chats only.
+  const scopedRows = useMemo(
+    () => (focusScope ? normalRows.filter((r) => chatInScope(chatCircles[r.chat.jid], focusScope)) : normalRows),
+    [normalRows, focusScope, chatCircles],
+  )
+
   // Counts per filter on the normal list — drives both the filter pills'
   // optional badge and the rows that actually render. Computed once per
   // chats refresh so the pills don't flicker.
@@ -183,7 +202,7 @@ export function ChatList({
     let draftCount = 0
     let meetings = 0
     let intros = 0
-    for (const r of normalRows) {
+    for (const r of scopedRows) {
       if ((r.chat.unread_count || 0) > 0) unread++
       if (isGroup(r.chat.jid)) groups++
       if ((r.chat.unread_mentions || 0) > 0) mentions++
@@ -192,20 +211,17 @@ export function ChatList({
       if (introChats.has(r.chat.jid)) intros++
     }
     return { unread, groups, mentions, drafts: draftCount, meetings, intros }
-  }, [normalRows, drafts, meetingChats, introChats])
+  }, [scopedRows, drafts, meetingChats, introChats])
 
   // Apply the active filter to normalRows. We deliberately don't touch
   // archivedRows — WA's archived view is its own world, always unfiltered.
   const filteredNormalRows = useMemo(() => {
-    let rows = normalRows
+    let rows = scopedRows
     if (labelFilter) {
       rows = rows.filter((r) => (labelAssignments[r.chat.jid] || []).includes(labelFilter))
     }
-    if (circleScope) {
-      rows = rows.filter((r) => {
-        const info = chatCircles[r.chat.jid]
-        return !!info && !info.shared && info.circle_ids.some((id) => circleScope.has(id))
-      })
+    if (circleScope && !focusScope) {
+      rows = rows.filter((r) => chatInScope(chatCircles[r.chat.jid], circleScope))
     }
     if (filter === 'all') return rows
     return rows.filter((r) => {
@@ -217,7 +233,7 @@ export function ChatList({
       if (filter === 'drafts') return drafts.has(r.chat.jid)
       return true
     })
-  }, [normalRows, filter, drafts, labelFilter, labelAssignments, circleScope, chatCircles])
+  }, [scopedRows, filter, drafts, labelFilter, labelAssignments, circleScope, focusScope, chatCircles])
 
   const rows = view === 'archived' ? archivedRows : filteredNormalRows
 
@@ -252,7 +268,7 @@ export function ChatList({
   // "Mark all" never silently touches a hidden chat. Optimistic refresh
   // via onChanged once at the end so the badge clears in one flash.
   async function markAllRead() {
-    const targets = normalRows
+    const targets = scopedRows
       .map((r) => r.chat)
       .filter((c) => (c.unread_count || 0) > 0)
     if (targets.length === 0) return
@@ -264,6 +280,33 @@ export function ChatList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* Focus line: says the list is cut down to one circle, and lets you
+          look at every chat without turning Focus off. */}
+      {view === 'normal' && focus && (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-neutral-800 bg-emerald-500/10 px-3 py-1.5 text-xs text-neutral-300">
+          <span className="min-w-0 flex-1 truncate">
+            {peekAll ? (
+              'Showing all chats'
+            ) : (
+              <>
+                Showing <bdi className="font-semibold text-neutral-100">{focus.name}</bdi> only
+              </>
+            )}
+          </span>
+          <button
+            onClick={() => setPeekAll(!peekAll)}
+            className="shrink-0 font-medium text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400"
+          >
+            {peekAll ? (
+              <>
+                Only <bdi>{focus.name}</bdi>
+              </>
+            ) : (
+              'Show all'
+            )}
+          </button>
+        </div>
+      )}
       {/* Filter pills — only in normal view (archived has its own affordance). */}
       {view === 'normal' && (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-neutral-800 px-3 py-2">
@@ -305,7 +348,7 @@ export function ChatList({
           )}
           {/* Circle filter: only the chats of one circle (and its
               sub-circles). Works together with the pills on its left. */}
-          {circlesWithChats.size > 0 && (
+          {circlesWithChats.size > 0 && !focusScope && (
             <CircleFilterPill
               circles={circles}
               value={circleFilter}

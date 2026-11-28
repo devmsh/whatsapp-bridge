@@ -1,4 +1,4 @@
-import type { Chat, Contact, Me, Task, TaskMessageLink } from '../api'
+import type { Chat, Contact, Me, Task, TaskCounts, TaskMessageLink } from '../api'
 
 // Small shared helpers for the Tasks page, the task detail and the chat
 // tasks panel. Plain functions, no React.
@@ -114,6 +114,34 @@ export function matchesView(t: Task, sel: TasksSelection, scope?: Set<number>): 
     default:
       return isOpen(t) && t.kind === sel.view
   }
+}
+
+// countTasks counts a task list the same way the server does for
+// /api/v2/tasks/counts (CountTasks in internal/db/task_kind.go). Focus uses
+// it: the page shows one circle's tasks, so its numbers must count only them.
+// An open task with no kind counts as on_me, like on the server.
+export function countTasks(tasks: Task[]): TaskCounts {
+  const c: TaskCounts = { on_me: 0, asked_by_me: 0, team_client: 0, done: 0, not_a_task: 0, overdue: 0, due_soon: 0, maybe_done: 0 }
+  const n = now()
+  const soon = n + 3 * 24 * 3600
+  for (const t of tasks) {
+    if (t.review_status === 'rejected') {
+      c.not_a_task++
+      continue
+    }
+    if (t.status === 'done') {
+      c.done++
+      continue
+    }
+    if (t.status === 'cancelled') continue
+    if (t.kind === 'asked_by_me') c.asked_by_me++
+    else if (t.kind === 'team_client') c.team_client++
+    else c.on_me++
+    if (t.due_at > 0 && t.due_at < n) c.overdue++
+    else if (t.due_at >= n && t.due_at <= soon) c.due_soon++
+    if (t.maybe_done) c.maybe_done++
+  }
+  return c
 }
 
 // The person on a row: who asked (on me) or who does it (asked by me, team).

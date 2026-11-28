@@ -12,6 +12,7 @@ import {
   type Task,
   type TaskCounts,
   type Me,
+  type Meeting,
 } from '../api'
 import { buildMentionIndex, buildNameMap, chatTitle } from './format'
 import { ChatList } from './ChatList'
@@ -24,7 +25,7 @@ import { DebugView } from './DebugView'
 import { MentionsView } from './MentionsView'
 import { MeetingsView } from './MeetingsView'
 import { TasksSidebar } from './TasksSidebar'
-import type { TasksSelection } from './taskUtil'
+import { countTasks, type TasksSelection } from './taskUtil'
 import { ChatTasksPanel } from './ChatTasksPanel'
 import { TasksView } from './TasksView'
 import { MessageThread } from './MessageThread'
@@ -51,6 +52,8 @@ import { QuickRepliesPanel } from './QuickRepliesPanel'
 import { WorkingHours } from './WorkingHours'
 import { CallsPanel } from './CallsPanel'
 import { CircleHome } from './circles/CircleHome'
+import { useCircleChatMap } from './circles/CircleLinks'
+import { chatInScope, focusScope, hitInScope, meetingInScope, setFocus, taskInFocus, useFocusId } from './circles/focusScope'
 import { useCircleCounts } from './circles/useCircleCounts'
 import { useDesktopNotifications } from '../hooks/useDesktopNotifications'
 import { useUnreadBadge } from '../hooks/useUnreadBadge'
@@ -83,9 +86,12 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const circleId = route.kind === 'circle' ? route.id : null
   // The circle page tab from the URL (home | people | settings).
   const circleTab = route.kind === 'circle' ? route.tab : null
-  // Focus: a switch on the circle page. First version: a bar at the top of
-  // the app that brings you back to the circle. No global filter yet.
-  const [focusId, setFocusId] = useState<number | null>(null)
+  // Focus: a switch on the circle page. While it is on, the chat list,
+  // Tasks, Meetings and Mentions show only that circle (see
+  // circles/focusScope.ts). It lives in the URL query (?focus=<id>), not in
+  // storage. Notifications are not filtered.
+  const focusId = useFocusId()
+  const setFocusId = setFocus
   // The chat open in the circle page's side panel (null when none).
   const [circleChat, setCircleChat] = useState<string | null>(null)
   // Tracks whether the initial circles fetch has resolved (even if it came
@@ -104,7 +110,9 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // agreed time, which are the ones waiting on a decision. It used to count
   // everything awaiting review, which on a full backfill is mostly meetings
   // that already happened.
-  const [upcomingMeetings, setUpcomingMeetings] = useState(0)
+  // The list is kept (not only its length) so Focus can count its circle's
+  // meetings only.
+  const [upcomingList, setUpcomingList] = useState<Meeting[]>([])
   // Badge count for the sidebar. Refreshed whenever circles change, so filing a
   // group updates it straight away.
   const [unassignedCount, setUnassignedCount] = useState(0)
@@ -213,7 +221,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         .catch(() => {})
       api
         .meetings({ upcoming: true })
-        .then((list) => setUpcomingMeetings((list || []).length))
+        .then((list) => setUpcomingList(list || []))
         .catch(() => {})
       api.tags().then((t) => setTags(t || [])).catch(() => {})
       api.contactTagsMap().then((m) => setContactTags(m || {})).catch(() => {})
@@ -345,6 +353,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         setChats((prev) => bumpChat(prev, m, selectedRef.current))
         // Fire a desktop notification if the OS / user has opted in.
         // All gating (own / muted / focused-current-chat) lives inside.
+        // Focus does NOT gate this, on purpose: a safe default, so no
+        // message is ever silenced by Focus.
         fireNotificationRef.current(m)
       }
       es.onerror = () => {
@@ -947,11 +957,40 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
 
   const focusCircle = focusId != null ? circles.find((c) => c.id === focusId) : undefined
 
+  // Focus scope: the circle in Focus and its sub-circles. Null when off (or
+  // the circle is not loaded yet, so nothing is filtered by a bad id).
+  const scope = useMemo(() => (focusCircle ? focusScope(circles, focusCircle.id) : null), [circles, focusCircle])
+  // The circles of every chat, for Focus on search results (the chat list
+  // loads its own copy for its dots and filter).
+  const chatCircleMap = useCircleChatMap(circles)
+  // Tasks under Focus: only the circle's tasks (circle_ids_all), and the
+  // counts made from that list, so every number matches what is shown.
+  const shownTasks = useMemo(
+    () => (focusCircle ? allTasks.filter((t) => taskInFocus(t, focusCircle.id)) : allTasks),
+    [allTasks, focusCircle],
+  )
+  const shownTaskCounts = useMemo(
+    () => (focusCircle ? countTasks(shownTasks) : taskCounts),
+    [focusCircle, shownTasks, taskCounts],
+  )
+  const focusInfo = focusCircle && scope ? { id: focusCircle.id, name: focusCircle.name, scope } : null
+  const upcomingMeetings = scope ? upcomingList.filter((m) => meetingInScope(m, scope)).length : upcomingList.length
+  // Focus on, and the Tasks page points at a circle outside it: go back to
+  // "On me", or the list would be empty for no clear reason.
+  useEffect(() => {
+    if (scope && taskSelection.kind === 'circle' && !scope.has(taskSelection.id)) {
+      setTaskSelection({ kind: 'view', view: 'on_me' })
+    }
+  }, [scope, taskSelection])
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100">
       {focusCircle && (
         // Focus bar: always on top of the app while Focus is on.
-        <div className="flex shrink-0 items-center justify-center gap-2 bg-emerald-700 px-3 py-1 text-[13px] text-white">
+        <div
+          className="flex shrink-0 items-center justify-center gap-2 bg-emerald-700 px-3 py-1 text-[13px] text-white"
+          title="Focus shows only this circle in Chats, Tasks, Meetings and Mentions. Notifications still come from every chat."
+        >
           <span className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/60" style={{ backgroundColor: focusCircle.color }} />
           <span>Focus:</span>
           <button
@@ -1056,7 +1095,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             (n, c) => n + (!c.is_archived && !c.is_hidden && c.unread_count > 0 ? 1 : 0),
             0,
           )}
-          openTasks={taskCounts ? taskCounts.on_me + taskCounts.asked_by_me + taskCounts.team_client : 0}
+          openTasks={shownTaskCounts ? shownTaskCounts.on_me + shownTaskCounts.asked_by_me + shownTaskCounts.team_client : 0}
           archivedCount={chats.reduce(
             (n, c) => n + (c.is_archived && !c.is_hidden ? 1 : 0),
             0,
@@ -1249,6 +1288,14 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
 
         <div className="border-b border-neutral-800 px-3 py-2">
           <SearchBar
+            // Focus: search still finds everything, but marks what is
+            // outside the circle.
+            outside={
+              focusInfo
+                ? (h) =>
+                    hitInScope(h, focusInfo.scope, focusInfo.id, chatCircleMap, allTasks) ? null : focusInfo.name
+                : undefined
+            }
             onPick={(h) => {
               if (h.kind === 'contact' || h.kind === 'group') openChat(h.id)
               else if (h.kind === 'circle') openCircle(parseInt(h.id, 10))
@@ -1276,6 +1323,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             chats={chats}
             nameMap={nameMap}
             circles={circles}
+            focus={focusInfo}
+            chatCircles={chatCircleMap}
             selected={selected}
             onOpen={openChat}
             onRequestHide={(jid, title) => setHideTarget({ jid, title })}
@@ -1315,9 +1364,10 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         )}
         {tab === 'tasks' && (
           <TasksSidebar
-            tasks={allTasks}
-            counts={taskCounts}
+            tasks={shownTasks}
+            counts={shownTaskCounts}
             circles={circles}
+            scope={scope}
             selected={taskSelection}
             onSelect={(s) => {
               setTaskSelection(s)
@@ -1368,6 +1418,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             nameMap={nameMap}
             mentionIndex={mentionIndex}
             selfDigits={selfDigits}
+            focus={focusInfo ? { name: focusInfo.name, inScope: (jid) => chatInScope(chatCircleMap[jid], focusInfo.scope) } : null}
             onOpenChat={openChat}
             onNavigate={navigateToMention}
           />
@@ -1376,6 +1427,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             selectedId={selectedMeeting}
             nameMap={nameMap}
             onOpenCircle={openCircle}
+            focus={focusInfo}
             onSelect={setSelectedMeeting}
             onOpenChat={(jid) => {
               setTab('chats')
@@ -1387,10 +1439,11 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
           // that may still be "selected" from another tab. A selected task
           // (clicked from the list) renders detail with a Back button.
           <TasksView
-            tasks={allTasks}
+            tasks={shownTasks}
             loaded={tasksLoaded}
             failed={tasksFailed && !tasksLoaded}
-            counts={taskCounts}
+            counts={shownTaskCounts}
+            focus={focusInfo}
             circles={circles}
             chats={chats}
             contacts={contacts}

@@ -28,6 +28,7 @@ export function TasksView({
   loaded,
   failed,
   counts,
+  focus,
   circles,
   chats,
   contacts,
@@ -48,6 +49,9 @@ export function TasksView({
   loaded: boolean
   failed?: boolean
   counts: TaskCounts | null
+  /** Focus is on: `tasks` and `counts` are already only this circle's.
+      A line under the title says so, and a new task goes into the circle. */
+  focus?: { id: number; name: string; scope: Set<number> } | null
   circles: Circle[]
   chats: Chat[]
   contacts: Contact[]
@@ -153,7 +157,9 @@ export function TasksView({
     try {
       const t = await api.createTask({
         title: newTitle.trim(),
-        circle_id: selection.kind === 'circle' ? selection.id : undefined,
+        // Under Focus a new task goes into the Focus circle, so it stays in
+        // view.
+        circle_id: selection.kind === 'circle' ? selection.id : focus?.id,
       })
       setNewTitle('')
       setCreating(false)
@@ -255,7 +261,7 @@ export function TasksView({
       <section className="@container flex min-w-0 flex-1 flex-col">
         {chips && onSelect && (
           <div className="md:hidden">
-            <TaskChips tasks={tasks} counts={counts} circles={circles} selected={selection} onSelect={onSelect} />
+            <TaskChips tasks={tasks} counts={counts} circles={circles} scope={focus?.scope} selected={selection} onSelect={onSelect} />
           </div>
         )}
         <header className="border-b border-neutral-800 px-3 pb-2.5 pt-3 @lg:px-5">
@@ -270,6 +276,11 @@ export function TasksView({
                   : ''}
                 {text.hint}
               </div>
+              {focus && (
+                <div className="text-xs text-emerald-700 [[data-theme=dark]_&]:text-emerald-400">
+                  Showing <bdi className="font-semibold">{focus.name}</bdi> only
+                </div>
+              )}
             </div>
             {circle && (
               <button

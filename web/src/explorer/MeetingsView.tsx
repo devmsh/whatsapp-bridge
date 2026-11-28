@@ -3,6 +3,7 @@ import { api, type Circle, type Meeting, type MeetingChange, type MeetingItem } 
 import { descendantIds } from './circleTree'
 import { CircleFilterPill } from './circles/CircleFilterPill'
 import { CircleChipLink, openCircle } from './circles/CircleLinks'
+import { meetingInScope } from './circles/focusScope'
 
 // The Meetings screen: a list on the left of the main pane, one meeting open on
 // the right. A meeting carries more than a task does — people, an agenda,
@@ -296,6 +297,10 @@ function DateJumpBar({
   const canPrev = idx > 0
   const canNext = idx >= 0 && idx < groups.length - 1 && !atEnd
   const label = idx >= 0 ? dayLabel(groups[idx].key) : ''
+  // The label already says "Today" when today is at the top: then the
+  // Today button would only repeat it ("‹ Today › Today"). Hide it, but keep
+  // its space, so the bar does not jump.
+  const atToday = idx >= 0 && groups[idx].key === dayKey(Math.floor(Date.now() / 1000))
   return (
     <div className="flex items-center gap-1 border-b border-neutral-800 px-2 py-1.5">
       <button
@@ -317,7 +322,9 @@ function DateJumpBar({
       </button>
       <button
         onClick={onToday}
-        className="shrink-0 rounded-full px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800"
+        aria-hidden={atToday || undefined}
+        tabIndex={atToday ? -1 : undefined}
+        className={'shrink-0 rounded-full px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800' + (atToday ? ' invisible' : '')}
       >
         Today
       </button>
@@ -764,6 +771,7 @@ export function MeetingsView({
   onSelect,
   onOpenChat,
   onOpenCircle,
+  focus,
 }: {
   selectedId: number | null
   /** JID → display name, for groups and contacts alike. A raw JID is never
@@ -772,6 +780,9 @@ export function MeetingsView({
   onSelect: (id: number | null) => void
   onOpenChat: (jid: string) => void
   onOpenCircle?: (id: number) => void
+  /** Focus is on: only this circle's meetings (and its sub-circles'). The
+      circle picker steps aside while Focus is on. */
+  focus?: { id: number; name: string; scope: Set<number> } | null
 }) {
   const [allMeetings, setMeetings] = useState<Meeting[]>([])
   const [current, setCurrent] = useState<Meeting | null>(null)
@@ -789,10 +800,16 @@ export function MeetingsView({
     return out
   }, [allMeetings])
   const meetings = useMemo(() => {
+    if (focus) return allMeetings.filter((m) => meetingInScope(m, focus.scope))
     if (circleId == null) return allMeetings
     const scope = new Set([circleId, ...descendantIds(circles, circleId)])
-    return allMeetings.filter((m) => (m.circles || []).some((c) => scope.has(c.id)))
-  }, [allMeetings, circleId, circles])
+    return allMeetings.filter((m) => meetingInScope(m, scope))
+  }, [allMeetings, circleId, circles, focus])
+  // Focus on or off: jump to today again in the new list.
+  const focusId = focus?.id ?? null
+  useEffect(() => {
+    autoScroll.current = true
+  }, [focusId])
   // A deleted circle drops the filter.
   useEffect(() => {
     if (circleId != null && circles.length && !circles.some((c) => c.id === circleId)) setCircleId(null)
@@ -1021,7 +1038,20 @@ export function MeetingsView({
             {pending > 0 && ` · ${pending} to review`}
           </div>
         </header>
-        {circles.length > 0 && (
+        {focus ? (
+          <div className="flex items-center gap-2 border-b border-neutral-800 bg-emerald-500/10 px-3 py-1.5 text-xs text-neutral-300">
+            <span className="min-w-0 flex-1 truncate">
+              Showing <bdi className="font-semibold text-neutral-100">{focus.name}</bdi> only
+            </span>
+            <button
+              onClick={() => (onOpenCircle ?? openCircle)(focus.id)}
+              title="Open this circle"
+              className="shrink-0 text-xs text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400"
+            >
+              Open ›
+            </button>
+          </div>
+        ) : circles.length > 0 && (
           <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2">
             {/* The same nested, searchable circle picker as Tasks and Chats. */}
             <CircleFilterPill

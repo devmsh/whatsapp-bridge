@@ -65,20 +65,30 @@ export function TasksSidebar({
   tasks,
   counts,
   circles,
+  scope,
   selected,
   onSelect,
 }: {
   tasks: Task[]
   counts: TaskCounts | null
   circles: Circle[]
+  /** Focus is on: only these circles (the Focus circle and its sub-circles)
+      in the tree. `tasks` and `counts` are already cut down by Explorer. */
+  scope?: Set<number> | null
   selected: TasksSelection
   onSelect: (s: TasksSelection) => void
 }) {
   const byCircle = useCircleCounts(tasks)
   const unsorted = useUnsorted(tasks)
+  // Under Focus a task also counts for the circles above X (circle_ids_all),
+  // so keep the tree to X and its sub-circles: X sits at the top.
+  const treeCircles = useMemo(() => (scope ? circles.filter((c) => scope.has(c.id)) : circles), [circles, scope])
   // Only circles with open tasks, shown as the shared tree (their parents
   // stay, so a sub-circle still sits under its parent).
-  const withTasks = useMemo(() => new Set([...byCircle].filter(([, n]) => n > 0).map(([id]) => id)), [byCircle])
+  const withTasks = useMemo(
+    () => new Set([...byCircle].filter(([id, n]) => n > 0 && (!scope || scope.has(id))).map(([id]) => id)),
+    [byCircle, scope],
+  )
   // The count on a row is the open tasks of the circle and its sub-circles
   // (already rolled up by circle_ids_all).
   const treeCounts = useMemo(() => {
@@ -105,7 +115,7 @@ export function TasksSidebar({
         <>
           <h4 className="px-3 pb-1 pt-3 text-[11px] font-semibold text-neutral-500">Circles</h4>
           <CircleTree
-            circles={circles}
+            circles={treeCircles}
             only={withTasks}
             counts={treeCounts}
             selectedId={selected.kind === 'circle' ? selected.id : null}
@@ -167,12 +177,15 @@ export function TaskChips({
   tasks,
   counts,
   circles,
+  scope,
   selected,
   onSelect,
 }: {
   tasks: Task[]
   counts: TaskCounts | null
   circles: Circle[]
+  /** Focus is on: only these circles get a chip. */
+  scope?: Set<number> | null
   selected: TasksSelection
   onSelect: (s: TasksSelection) => void
 }) {
@@ -199,7 +212,7 @@ export function TaskChips({
     <div role="toolbar" aria-label="Task lists" className="flex gap-1.5 overflow-x-auto border-b border-neutral-800 px-3 py-2 [scrollbar-width:none]">
       {shownLists(counts, selected, unsorted).map((l) => chip(l.view, l.short, countOf(l, counts, unsorted), { kind: 'view', view: l.view }))}
       {circles
-        .filter((c) => (byCircle.get(c.id) || 0) > 0)
+        .filter((c) => (byCircle.get(c.id) || 0) > 0 && (!scope || scope.has(c.id)))
         .map((c) => chip('c' + c.id, c.name, 0, { kind: 'circle', id: c.id }))}
     </div>
   )
