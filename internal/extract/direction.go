@@ -169,10 +169,22 @@ func namesMe(text, ownName string) bool {
 	return false
 }
 
-// aimedAtOther says a message mentions somebody who is not me.
+// aimedAtOther says a message mentions somebody who is not me. A partner
+// ("بتابعها مع @X", I'll do it with X) does not count: the work is not
+// given to them.
 func aimedAtOther(l Line, me Self) bool {
+	partners := PartnerMentions(l)
 	for _, m := range l.Mentions {
-		if !me.Is(m) {
+		if me.Is(m) {
+			continue
+		}
+		partner := false
+		for _, p := range partners {
+			if sameParty(p, m) {
+				partner = true
+			}
+		}
+		if !partner {
 			return true
 		}
 	}

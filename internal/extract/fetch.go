@@ -82,10 +82,15 @@ func FetchLines(store *db.Store, chatJID string, since, until int64) ([]Line, er
 		text := db.MergeAIText(r.content, r.mediaType, media[chatJID+"|"+r.id])
 
 		var mentions []string
+		partners := []string{}
 		if r.mentions != "" && r.mentions != "[]" {
 			var raw []string
 			if json.Unmarshal([]byte(r.mentions), &raw) == nil {
 				for _, m := range raw {
+					// Read before the name replaces the digits.
+					if MentionIsPartner(text, "@"+digitsOf(m)) {
+						partners = append(partners, names.canonical(m))
+					}
 					// Two different JIDs are needed here. The text contains the
 					// digits of whichever form WhatsApp used — usually the @lid
 					// — so the replacement has to use that. What downstream
@@ -116,6 +121,7 @@ func FetchLines(store *db.Store, chatJID string, since, until int64) ([]Line, er
 			Text:      strings.TrimSpace(text),
 			FromMe:    r.fromMe,
 			Mentions:  mentions,
+			Partners:  partners,
 			ReplyTo:   r.replyTo,
 			Forwarded: r.forwarded,
 			MediaType: r.mediaType,

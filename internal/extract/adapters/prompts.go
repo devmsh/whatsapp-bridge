@@ -154,6 +154,9 @@ Answer NO when it is:
   plan still being argued about with no decision
 - a refusal, or a reason something cannot be done
 - already finished
+- asked_by_me work where the owner also named another person to coordinate
+  or follow up with the doer ("بالتنسيق مع X", "تابع معه يا X", "X will
+  follow up"): the follow-up is that person's, not the owner's
 
 If it is done and gone within the day, the answer is NO.
 
@@ -176,6 +179,11 @@ report which of the listed open tasks it says are FINISHED.
 A task is finished when someone states the work is done: "تم", "خلصت",
 "انجزته", "done", "sent it", "رفعته". A promise to do it later is not a
 completion. A question about it is not a completion.
+
+Read the WHOLE message, not one happy clause. When the same message also says
+a part is not done, did not work, or will happen later ("ما ارسلي", "ما
+عرفنا", "لسا", "بكرة", "بتابع معاه من الأحد", "not yet", "will send"), it is
+NOT a completion, even if another sentence in it says "جهزته" or "sent".
 
 A task is also finished when its owner DELIVERS the work: after the task was
 asked, the person who must do it sends the document, file or link that the

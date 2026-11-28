@@ -41,7 +41,10 @@ type Line struct {
 	FromMe bool
 	// Mentions holds the JIDs the message @-mentioned, in phone form where a
 	// mapping exists. This is how an owner gets resolved without guessing.
-	Mentions  []string
+	Mentions []string
+	// Partners are the mentions written after "مع" / "with": people to
+	// work with, never the owner. nil means not worked out yet.
+	Partners  []string
 	ReplyTo   string
 	Forwarded bool
 	// Context marks a line carried in only so a reply or a thread makes sense.

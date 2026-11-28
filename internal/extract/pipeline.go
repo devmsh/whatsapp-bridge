@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"whatsapp-bridge-v2/internal/db"
 	"whatsapp-bridge-v2/internal/llmlog"
@@ -360,6 +361,12 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					drop(base, q, RejectNotMine)
 					continue
 				}
+				if dir == DirAskedByMe && HandedOff(v.Line, me) {
+					// "خلصيها بالتنسيق مع @X": X follows up, not me. Not a
+					// reminder for me.
+					drop(base, q, RejectHandedOff)
+					continue
+				}
 				seen[v.Line.MessageID] = true
 				base.Direction = dir
 				items = append(items, v)
@@ -576,7 +583,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					OriginChatJID: spec.ChatJID, OriginMessageID: originID,
 					MessageIDs:  itemMessageIDs(sv.th),
 					AssigneeJID: sv.th.OwnerJID, OwnerIsMe: me.Is(sv.th.OwnerJID),
-					AskedAt:     sv.th.Items[0].Line.TS,
+					AskedAt: sv.th.Items[0].Line.TS,
 				})
 				if originID != "" {
 					origins[originID] = true
@@ -643,7 +650,52 @@ func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	}
 	for _, l := range c.Lines {
 		if l.MessageID == id && !l.Context {
-			return afterAsk(c, task, l) && fileFromOwner(task, l) && quoteMatches(l, p.Evidence)
+			return afterAsk(c, task, l) && fileFromOwner(task, l) && quoteMatches(l, p.Evidence) &&
+				!LooksUnfinished(l.Text)
+		}
+	}
+	return false
+}
+
+// unfinishedWords say part of the work is still open or comes later. The
+// model may quote the one happy clause of a mixed message ("جهزتله كل
+// المطلوب وارسلته") and miss the rest ("ما عرفنا نجيب البرنت ... بتابع معاه
+// من الأحد"). The quote is checked against the WHOLE message, so such a
+// message never closes a task. Whole words only, on normalised text.
+var unfinishedWords = []string{
+	"لسا", "لسه", "لسى", "لسة", "لساتني", "بعدين", "بكرة", "بكرا", "بكره",
+	"بتابع", "هتابع", "حتابع", "باقي", "ناقص", "ناقصة",
+	// Not "later" or "pending": a finished report often says "to remove it
+	// later, ..." (tasks 342 and 526). "tomorrow" stays, like "بكرة".
+	"tomorrow",
+}
+
+// unfinishedPhrases are the same, as words in a row.
+var unfinishedPhrases = []string{
+	"ما عرفنا", "ما قدرنا", "ما قدرت", "ما زبط", "ما وصل", "مش جاهز", "مو جاهز", "مش خالص",
+	"ما خلص", "ما خلصت", "لم ينته", "لم يكتمل", "من الأحد", "من الاحد",
+	"not yet", "not done", "not finished", "still working", "still need", "will send", "will finish",
+	"first draft", "in progress",
+}
+
+// LooksUnfinished says a message also says the work is not finished yet,
+// failed, or will be done later.
+func LooksUnfinished(raw string) bool {
+	words := strings.FieldsFunc(normalise(raw), func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\'')
+	})
+	for _, w := range words {
+		x := strings.TrimPrefix(strings.TrimPrefix(w, "و"), "ف")
+		for _, u := range unfinishedWords {
+			if w == u || x == u {
+				return true
+			}
+		}
+	}
+	joined := " " + strings.Join(words, " ") + " "
+	for _, p := range unfinishedPhrases {
+		if strings.Contains(joined, " "+normalise(p)+" ") {
+			return true
 		}
 	}
 	return false
