@@ -80,3 +80,25 @@ func TestPromptsKeepTheNotYetAndHandOffRules(t *testing.T) {
 		t.Error("the judge prompt lost its hand-off rule")
 	}
 }
+
+// TestCompletionCountsAScreenshotFromEitherSide — a screenshot of the
+// finished work counts, from the owner or from the person who asked; the
+// material sent to start the work does not. Code cannot tell a template
+// from the finished work, so this rule lives in the prompt.
+func TestCompletionCountsAScreenshotFromEitherSide(t *testing.T) {
+	for _, want := range []string{"[image] <what it shows>", "asked by: name",
+		"INPUT MATERIAL IS NOT A DELIVERY", "here is the\ntemplate, please fill it", "third person"} {
+		if !strings.Contains(completionSystem, want) {
+			t.Errorf("the completion prompt lost %q", want)
+		}
+	}
+	got := taskPeople(extract.OpenTask{OwnerName: "Mohammed", CreatorName: "Alaa",
+		AssigneeJID: "1@s.whatsapp.net", CreatorJID: "2@s.whatsapp.net"})
+	if got != " (owner: Mohammed; asked by: Alaa)" {
+		t.Errorf("taskPeople = %q", got)
+	}
+	if got := taskPeople(extract.OpenTask{OwnerName: "Mohammed", CreatorName: "Mohammed",
+		AssigneeJID: "1@s.whatsapp.net", CreatorJID: "1@s.whatsapp.net"}); got != " (owner: Mohammed)" {
+		t.Errorf("same person twice: %q", got)
+	}
+}

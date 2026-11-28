@@ -151,6 +151,18 @@ type OpenTask struct {
 	AssigneeJID string
 	OwnerIsMe   bool
 	AskedAt     int64
+	// CreatorJID is who asked for the work; CreatorIsMe says that is me.
+	// The person who asked may do the work himself and send it (a
+	// screenshot of the finished document), so a file or image from him can
+	// also be proof. CreatorName is shown to the model.
+	CreatorJID  string
+	CreatorName string
+	CreatorIsMe bool
+	// OwnerForms and CreatorForms are the bare digits of every id form of
+	// the two people (phone and LID twin), so a sender in either form
+	// matches. Empty means only the JID's own digits are known.
+	OwnerForms   []string
+	CreatorForms []string
 }
 
 // ProposedCompletion is the model saying "this message reports that task done".

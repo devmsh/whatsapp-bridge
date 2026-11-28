@@ -32,7 +32,7 @@ func main() {
 	ask := flag.Bool("ask", false, "ask the model about each chunk")
 	apply := flag.Bool("apply", false, "close the tasks found (needs -ask for model answers)")
 	only := flag.String("chat", "", "only this chat JID")
-	maxChunks := flag.Int("max-chunks", 40, "most model calls per chat (cost cap)")
+	maxChunks := flag.Int("max-chunks", 40, "most model calls per chat (cost cap; chunks with a sent file or image go first, then done words)")
 	model := flag.String("model", "sonnet", "Claude model alias")
 	listOut := flag.String("out", "", "write the tasks found to this file (task, chat, message)")
 	listIn := flag.String("apply-list", "", "close the tasks in this file (from -out), with no model calls")

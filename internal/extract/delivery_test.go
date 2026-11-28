@@ -169,6 +169,9 @@ func TestGroupWithTheOtherPersonWatchesTheTask(t *testing.T) {
 	seedAli(t, st)
 	dm := aliLID + "@lid"
 	tk := openProposalTask(t, st, dm)
+	// The ask is in the DM, so its time is known.
+	storeMsg(t, st, db.Message{ID: "REQ", ChatJID: dm, Sender: meJID, IsFromMe: true,
+		Content: "بعدلهم وبرسلك النسخة المعدلة", Timestamp: time.Now().Unix() - 86400})
 
 	withAli, without := "newai@g.us", "other@g.us"
 	for _, p := range []db.GroupParticipant{

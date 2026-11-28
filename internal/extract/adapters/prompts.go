@@ -185,22 +185,41 @@ a part is not done, did not work, or will happen later ("ما ارسلي", "ما
 عرفنا", "لسا", "بكرة", "بتابع معاه من الأحد", "not yet", "will send"), it is
 NOT a completion, even if another sentence in it says "جهزته" or "sent".
 
-A task is also finished when its owner DELIVERS the work: after the task was
-asked, the person who must do it sends the document, file or link that the
-task is about. A sent file shows as "[document:name.pdf]". Nobody needs to
-write "done": sending the file is the news. Count a delivery only when:
+A task is also finished when someone DELIVERS the work: after
+the task was asked, a file, image or screenshot is sent that clearly shows
+the finished work the task is about. A sent file shows as
+"[document:name.pdf]". An image shows as "[image] <what it shows>", for
+example "[image] Screenshot of a consulting agreement, section 5. Fees".
+Nobody needs to write "done": sending the work is the news. Count a delivery
+only when:
 - the sender is the task's owner (shown as "owner: name" after the task;
   the chat may write the name a little longer or shorter; with no owner
-  shown, the person the task was asked of), and
-- the file name, or the words just before or after it, clearly match the
-  task's work (same document, same subject), and
-- the task asks to make, change, finish or send that thing.
-A file that may be something else, a file sent by another person, a file
-sent with words that say the work is not finished yet ("first draft, still
-working on it"), or a file whose name says nothing about the task, is NOT a
-completion. Asking the other person to look at it or review it does not make
-it unfinished: when the task is to make, change or send that file, sending it
-is the delivery. Use the file message as evidence_id and its text, for example
+  shown, the person the task was asked of), OR the person who asked for the
+  task (shown as "asked by: name"): he may have done the work himself, and
+  then his file or screenshot of the finished work closes the task, and
+- the file name, the image description, or the words just before or after
+  it, clearly match the task's work (same document, same subject), and
+- the task asks to make, change, finish or send that thing, and
+- it is the finished work, not the material to start it.
+THE PERSON WHO ASKED MAY DO THE WORK HIMSELF. When he sends the finished
+work, or a screenshot of it, and his words around it say he did it or
+finished it ("قعدت اخلص عقدك", "عملته انا", "خلصته", "I did it myself"),
+the task is finished: the work exists now, even if the owner did not do it.
+The file or image need not use the task's exact words: judge by subject
+(a screenshot of the finished part of a document matches a task to write
+that part).
+INPUT MATERIAL IS NOT A DELIVERY. A template, an example, an old version, a
+brief, or notes sent so the other person can do the work ("here is the
+template, please fill it", "شوف هاد واعمل زيه", "عدل عليه") is NOT a
+completion. Mostly this is the person who asked, sending it to the owner.
+A file or image that may be something else, one sent by a third person (not
+the owner and not the person who asked), one sent with words that say the
+work is not finished yet ("first draft, still working on it"), a photo or
+screenshot that does not clearly show the task's work, or a file whose name
+says nothing about the task, is NOT a completion. Asking the other person
+to look at it or review it does not make it unfinished: when the task is to
+make, change or send that file, sending it is the delivery. Use the file or
+image message as evidence_id and its text, for example
 "[document:name.pdf]", as evidence.
 
 FOR EACH COMPLETION
@@ -220,6 +239,23 @@ than a task left open.
 
 Return an empty list when nothing was finished. Never report a completion for
 a task that is not in the list.`
+
+// taskPeople shows who owns a task and who asked for it, so the model can
+// tell a delivery from the two people of the task from a third person's
+// file.
+func taskPeople(t extract.OpenTask) string {
+	var parts []string
+	if t.OwnerName != "" {
+		parts = append(parts, "owner: "+t.OwnerName)
+	}
+	if t.CreatorName != "" && t.CreatorJID != t.AssigneeJID {
+		parts = append(parts, "asked by: "+t.CreatorName)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
+}
 
 // taskMessageRefs lists a task's message ids as the slice shows them (#id),
 // so the model can match a reply to the task it answers.

@@ -83,9 +83,9 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 		return res, fmt.Errorf("fetch: %w", err)
 	}
 	// Only the lines that could close a task: replies to a task's messages,
-	// lines with a done word, and sent files or links. A sent file has no
-	// done word, so the line just after it from the same person goes too:
-	// it often says what the file is ("اعطيها مراجعة"). The task's own
+	// lines with a done word, and sent files, images or links. A sent file
+	// has no done word, so the next lines from the same person go too: they
+	// often say what the file is ("اعطيها مراجعة"). The task's own
 	// messages go too, so the model can match a file to what was asked;
 	// they come before the task's start, so they never close it.
 	taskMsg := map[string]bool{}
@@ -95,25 +95,39 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 			taskMsg[m] = true
 		}
 	}
-	// Links are common; one counts only when a task's owner sent it.
-	ownerIsMe, owners := false, map[string]bool{}
-	for _, t := range open {
-		if t.OwnerIsMe {
-			ownerIsMe = true
-		} else if t.AssigneeJID != "" {
-			owners[partyDigits(t.AssigneeJID)] = true
+	// Links and images are common; one counts only when a person of an open
+	// task sent it: its owner, or the one who asked (he may do the work
+	// himself and send a screenshot of it). Documents always count.
+	parties := func(l Line) bool {
+		for _, t := range open {
+			if isParty(t, l) {
+				return true
+			}
 		}
+		return false
 	}
 	sends := func(l Line) bool {
 		if l.MediaType == "document" {
 			return !l.Context
 		}
-		return mayDeliver(l) && ((l.FromMe && ownerIsMe) || (!l.FromMe && owners[partyDigits(l.SenderJID)]))
+		return mayDeliver(l) && parties(l)
 	}
+	// After a sent file or image, the same person's next few lines go too
+	// (up to afterLines, within afterWindow): they say what it is ("بس
+	// قعدت اخلص عقدك"). A screenshot alone rarely names the task.
+	const afterLines, afterWindow = 5, 15 * 60
 	var picked []Line
-	for i, l := range lines {
-		after := i > 0 && sends(lines[i-1]) && lines[i-1].SenderJID == l.SenderJID &&
-			l.TS-lines[i-1].TS <= 120
+	var lastSend Line
+	left := 0
+	for _, l := range lines {
+		after := false
+		if left > 0 && l.SenderJID == lastSend.SenderJID && l.TS-lastSend.TS <= afterWindow {
+			after = true
+			left--
+		}
+		if sends(l) {
+			lastSend, left = l, afterLines
+		}
 		if (l.ReplyTo != "" && taskMsg[l.ReplyTo]) || taskMsg[l.MessageID] ||
 			mayReportDone(l) || sends(l) || after {
 			picked = append(picked, l)
@@ -121,6 +135,9 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 	}
 	chunks := Split(picked, chatJID, DefaultChunkOptions(d.Loc))
 	res.Chunks = len(chunks)
+	if maxChunks > 0 && len(chunks) > maxChunks {
+		chunks = rankChunks(chunks)
+	}
 	closed := map[int64]bool{}
 	remaining := func() []OpenTask {
 		var o []OpenTask
@@ -214,34 +231,121 @@ func mayReportDone(l Line) bool {
 	return false
 }
 
-// mayDeliver says a line sends something: a document, or a link. Sending
-// the file a task is about is often the only sign the work is done; nobody
-// writes "تم". The model decides if the file is the task's work.
+// mayDeliver says a line sends something: a document, an image, or a link.
+// Sending the file a task is about, or a screenshot of the finished work,
+// is often the only sign the work is done; nobody writes "تم". An image
+// line carries its description ("[image] Screenshot of a contract ..."),
+// so the model can read it. The model decides if it is the task's work.
 func mayDeliver(l Line) bool {
 	if l.Context {
 		return false
 	}
-	if l.MediaType == "document" {
+	if isSentMedia(l) {
 		return true
 	}
 	t := strings.ToLower(l.Text)
 	return strings.Contains(t, "http://") || strings.Contains(t, "https://")
 }
 
-// hasDelivery says a chunk holds a sent file, or the line just after one
-// from the same person: something that could finish a task with no done
-// word.
+// hasDelivery says a chunk holds a sent file or image, or the line just
+// after one from the same person: something that could finish a task with
+// no done word.
 func hasDelivery(c Chunk) bool {
+	return hasDeliveryFrom(c, nil)
+}
+
+// hasDeliveryFrom is hasDelivery, but with open tasks given an image counts
+// only when one of a task's people sent it AND it comes with words: a
+// caption, or a line of 3+ words from the same person within 15 minutes
+// after it ("بس قعدت اخلص عقدك"). Images are common (photos, stickers,
+// "تمام" after one), and each one would cost a model call. The image
+// description alone does not count: every image has one.
+func hasDeliveryFrom(c Chunk, open []OpenTask) bool {
+	party := func(l Line) bool {
+		for _, t := range open {
+			if isParty(t, l) {
+				return true
+			}
+		}
+		return false
+	}
 	for i, l := range c.Lines {
 		if l.Context {
 			continue
 		}
-		if l.MediaType == "document" {
+		if l.MediaType == "document" || (open == nil && isSentMedia(l)) {
 			return true
 		}
-		if i > 0 && c.Lines[i-1].MediaType == "document" && c.Lines[i-1].SenderJID == l.SenderJID {
+		if i > 0 && c.Lines[i-1].SenderJID == l.SenderJID && (c.Lines[i-1].MediaType == "document" ||
+			(open == nil && isSentMedia(c.Lines[i-1]))) {
 			return true
+		}
+		if open == nil || l.MediaType != "image" || !party(l) {
+			continue
+		}
+		if wordCount(imageCaption(l.Text)) >= 3 {
+			return true
+		}
+		for _, x := range c.Lines[i+1:] {
+			if x.TS-l.TS > 15*60 {
+				break
+			}
+			if !x.Context && x.SenderJID == l.SenderJID && x.MediaType == "" && wordCount(x.Text) >= 3 {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// imageCaption is an image line's own words: without the "[image:path]"
+// marker and the "[image] description" the describer added.
+func imageCaption(text string) string {
+	var keep []string
+	for _, ln := range strings.Split(text, "\n") {
+		ln = strings.TrimSpace(ln)
+		if strings.HasPrefix(ln, "[image] ") {
+			continue
+		}
+		if strings.HasPrefix(ln, "[image:") {
+			if j := strings.Index(ln, "]"); j >= 0 {
+				ln = ln[j+1:]
+			}
+		}
+		keep = append(keep, ln)
+	}
+	return strings.Join(keep, " ")
+}
+
+func wordCount(s string) int {
+	return len(strings.FieldsFunc(s, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r))
+	}))
+}
+
+// rankChunks puts first the chunks most likely to close a task, when the
+// cost cap cannot ask about all of them: a sent file or image, then a done
+// word, then the rest (replies and the tasks' own messages). Inside each
+// group the order stays by time.
+func rankChunks(chunks []Chunk) []Chunk {
+	score := func(c Chunk) int {
+		if hasDelivery(c) {
+			return 2
+		}
+		for _, l := range c.Lines {
+			if !l.Context && mayReportDone(l) {
+				return 1
+			}
+		}
+		return 0
+	}
+	out := make([]Chunk, 0, len(chunks))
+	for s := 2; s >= 0; s-- {
+		for _, c := range chunks {
+			if score(c) == s {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
 }

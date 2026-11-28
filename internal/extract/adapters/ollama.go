@@ -75,9 +75,7 @@ func (o *Ollama) CheckCompletion(ctx context.Context, in extract.CompletionInput
 	b.WriteString("Open tasks:\n")
 	for _, t := range in.Open {
 		b.WriteString("- id " + strconv.FormatInt(t.ID, 10) + ": " + t.Title)
-		if t.OwnerName != "" {
-			b.WriteString(" (owner: " + t.OwnerName + ")")
-		}
+		b.WriteString(taskPeople(t))
 		if ids := taskMessageRefs(t); ids != "" {
 			b.WriteString(" — its messages here: " + ids)
 		}
