@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Circle, type Meeting } from '../../api'
 import { usePoll } from '../../hooks/usePoll'
 import { clockTime } from '../format'
@@ -10,11 +10,28 @@ import type { RowCounts } from './CircleTree'
 //
 // The home API gives the counts of a circle and of its direct sub-circles.
 // So one call per top-level circle and per circle that has sub-circles
-// covers every row. Each call is small and fast (about 50 ms). Polled every
-// 5 minutes, and only while the app is visible (usePoll).
-export function useCircleCounts(circles: Circle[], enabled: boolean): Map<number, RowCounts> {
+// covers every row. The calls go 3 at a time, not all at once.
+//
+// When it loads again:
+//   - every 5 minutes while the app is visible and the Circles tab is open
+//     (usePoll),
+//   - at once when tasks change (`version`, the same number the circle page
+//     reloads on), when hidden chats lock or unlock, or when the circle list
+//     changes,
+//   - when you come back to the Circles tab, only if one of those changed
+//     while you were away or the numbers are older than 5 minutes.
+const BATCH = 3
+const MAX_AGE = 300_000
+
+export function useCircleCounts(circles: Circle[], enabled: boolean, version = 0): Map<number, RowCounts> {
   const [raw, setRaw] = useState<Map<number, { needs: number; open: number }>>(new Map())
   const [meetings, setMeetings] = useState<Meeting[]>([])
+  const [unlockV, setUnlockV] = useState(0)
+  useEffect(() => {
+    const on = () => setUnlockV((v) => v + 1)
+    window.addEventListener('wa.unlock-changed', on)
+    return () => window.removeEventListener('wa.unlock-changed', on)
+  }, [])
 
   // Which circles to ask: top level, and any circle with sub-circles.
   const askIds = useMemo(() => {
@@ -26,30 +43,52 @@ export function useCircleCounts(circles: Circle[], enabled: boolean): Map<number
     return ids.sort((a, b) => a - b)
   }, [circles])
   const askKey = askIds.join(',')
+  const key = `${askKey}|${version}|${unlockV}`
+
+  const enabledRef = useRef(enabled)
+  enabledRef.current = enabled
+  const last = useRef({ key: '', at: 0 })
+  const seq = useRef(0)
 
   const load = useCallback(async () => {
-    if (!enabled || askIds.length === 0) return
+    if (!enabledRef.current || askIds.length === 0) return
+    const my = ++seq.current
+    last.current = { key, at: Date.now() }
     const out = new Map<number, { needs: number; open: number }>()
-    await Promise.all(
-      askIds.map((id) =>
-        api
-          .circleHome(id, true)
-          .then((h) => {
-            out.set(id, { needs: h.counts.needs_you, open: h.counts.open_tasks.total })
-            for (const ch of h.children || [])
-              out.set(ch.id, { needs: ch.counts.needs_you, open: ch.counts.open_tasks.total })
-          })
-          .catch(() => {}),
-      ),
-    )
+    // Only the newest load may write (an older one can end later).
+    for (let i = 0; i < askIds.length; i += BATCH) {
+      await Promise.all(
+        askIds.slice(i, i + BATCH).map((id) =>
+          api
+            .circleHome(id, true)
+            .then((h) => {
+              out.set(id, { needs: h.counts.needs_you, open: h.counts.open_tasks.total })
+              for (const ch of h.children || [])
+                out.set(ch.id, { needs: ch.counts.needs_you, open: ch.counts.open_tasks.total })
+            })
+            .catch(() => {}),
+        ),
+      )
+      if (my !== seq.current) return
+    }
     setRaw(out)
     api
       .meetings({ upcoming: true })
-      .then((m) => setMeetings(m || []))
+      .then((m) => my === seq.current && setMeetings(m || []))
       .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, askKey])
-  usePoll(load, 300_000, [load])
+  }, [key])
+  // usePoll ticks at once when `load` changes (a new key) and when the app
+  // becomes visible again; the age check skips a tick that is too soon.
+  const tick = useCallback(() => {
+    if (last.current.key === key && Date.now() - last.current.at < MAX_AGE - 5_000) return
+    return load()
+  }, [key, load])
+  usePoll(tick, MAX_AGE, [tick])
+  // Back on the Circles tab: load only when the numbers are stale.
+  useEffect(() => {
+    if (enabled) void tick()
+  }, [enabled, tick])
 
   return useMemo(() => {
     // Next meeting per circle, rolled up to every parent above it.

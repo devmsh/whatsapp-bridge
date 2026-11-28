@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { Circle, Task, TaskCounts } from '../api'
 import { CircleTree, type RowCounts } from './circles/CircleTree'
 import { descendantIds } from './circleTree'
-import { isOpen, RED_BADGE, type TaskViewName, type TasksSelection } from './taskUtil'
+import { isOpen, isUnsorted, RED_BADGE, type TaskViewName, type TasksSelection } from './taskUtil'
 
 export type { TasksSelection } from './taskUtil'
 
@@ -23,6 +23,7 @@ const LISTS: ListDef[] = [
   { view: 'team_client', label: 'Team (clients)', short: 'Team', dot: '#d97706', count: 'team_client' },
   { view: 'overdue', label: 'Overdue', short: 'Overdue', dot: '#ef4444', count: 'overdue', red: true },
   { view: 'maybe_done', label: 'Maybe done', short: 'Maybe done', dot: '#0ea5e9', count: 'maybe_done', onlyWhenSome: true },
+  { view: 'unsorted', label: 'Unsorted', short: 'Unsorted', dot: 'var(--color-neutral-500)', onlyWhenSome: true },
   { view: 'done', label: 'Done', short: 'Done', dot: 'var(--color-neutral-600)' },
   { view: 'rejected', label: 'Not a task', short: 'Not a task', dot: 'var(--color-neutral-600)' },
 ]
@@ -41,14 +42,19 @@ export function useCircleCounts(tasks: Task[]) {
 
 // shownLists leaves out a list that shows only when it has tasks, unless it
 // is the open one (so it does not vanish under you after the last click).
-function shownLists(counts: TaskCounts | null, selected: TasksSelection): ListDef[] {
+// Unsorted has no server count: it is counted from the tasks.
+function shownLists(counts: TaskCounts | null, selected: TasksSelection, unsorted: number): ListDef[] {
   return LISTS.filter(
     (l) =>
       !l.onlyWhenSome ||
       (l.count && counts && counts[l.count] > 0) ||
+      (l.view === 'unsorted' && unsorted > 0) ||
       (selected.kind === 'view' && selected.view === l.view),
   )
 }
+const countOf = (l: ListDef, counts: TaskCounts | null, unsorted: number) =>
+  l.view === 'unsorted' ? unsorted : l.count && counts ? counts[l.count] : 0
+const useUnsorted = (tasks: Task[]) => useMemo(() => tasks.filter(isUnsorted).length, [tasks])
 
 const same = (a: TasksSelection, b: TasksSelection) =>
   a.kind === b.kind && (a.kind === 'circle' ? a.id === (b as { id: number }).id : a.view === (b as { view: string }).view)
@@ -68,6 +74,7 @@ export function TasksSidebar({
   onSelect: (s: TasksSelection) => void
 }) {
   const byCircle = useCircleCounts(tasks)
+  const unsorted = useUnsorted(tasks)
   // Only circles with open tasks, shown as the shared tree (their parents
   // stay, so a sub-circle still sits under its parent).
   const withTasks = useMemo(() => new Set([...byCircle].filter(([, n]) => n > 0).map(([id]) => id)), [byCircle])
@@ -87,13 +94,13 @@ export function TasksSidebar({
   }, [tasks, circles, withTasks])
   return (
     <nav aria-label="Task lists" className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
-      {shownLists(counts, selected).map((l) => (
+      {shownLists(counts, selected, unsorted).map((l) => (
         <div key={l.view}>
           {l.view === 'done' && <div className="mx-3 my-1.5 h-px bg-neutral-800" />}
           <Row
             label={l.label}
             dot={l.dot}
-            count={l.count && counts ? counts[l.count] : 0}
+            count={countOf(l, counts, unsorted)}
             red={l.red}
             active={same(selected, { kind: 'view', view: l.view })}
             onClick={() => onSelect({ kind: 'view', view: l.view })}
@@ -176,6 +183,7 @@ export function TaskChips({
   onSelect: (s: TasksSelection) => void
 }) {
   const byCircle = useCircleCounts(tasks)
+  const unsorted = useUnsorted(tasks)
   const chip = (key: string, label: string, n: number, sel: TasksSelection) => {
     const on = same(selected, sel)
     return (
@@ -195,7 +203,7 @@ export function TaskChips({
   }
   return (
     <div role="toolbar" aria-label="Task lists" className="flex gap-1.5 overflow-x-auto border-b border-neutral-800 px-3 py-2 [scrollbar-width:none]">
-      {shownLists(counts, selected).map((l) => chip(l.view, l.short, l.count && counts ? counts[l.count] : 0, { kind: 'view', view: l.view }))}
+      {shownLists(counts, selected, unsorted).map((l) => chip(l.view, l.short, countOf(l, counts, unsorted), { kind: 'view', view: l.view }))}
       {circles
         .filter((c) => (byCircle.get(c.id) || 0) > 0)
         .map((c) => chip('c' + c.id, c.name, 0, { kind: 'circle', id: c.id }))}

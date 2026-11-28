@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net/http"
 	"strconv"
 	"testing"
 
@@ -69,5 +70,47 @@ func TestRecApplyToExistingCircle(t *testing.T) {
 	}
 	if c, _ := st.GetCircle(other.ID); c != nil {
 		t.Fatal("source circle still there")
+	}
+}
+
+// TestCircleMembersHideHiddenChats — while locked, GET /circles/{id} and
+// GET /groups leave out hidden groups and people. Unlocked shows them.
+func TestCircleMembersHideHiddenChats(t *testing.T) {
+	s, st := tasksServer(t)
+	c, _ := st.CreateCircle("BIV", "#fff", "")
+	st.DB.Exec(`INSERT INTO groups (jid, name) VALUES ('secret@g.us', 'Secret Group'), ('open@g.us', 'Open Group')`)
+	st.AddCircleMember(c.ID, db.MemberGroup, "secret@g.us")
+	st.AddCircleMember(c.ID, db.MemberGroup, "open@g.us")
+	st.AddCircleMember(c.ID, db.MemberContact, "7@s.whatsapp.net")
+	st.AddCircleMember(c.ID, db.MemberContact, "8@s.whatsapp.net")
+	st.DB.Exec(`INSERT INTO hidden_chats (chat_jid, added_at) VALUES ('secret@g.us', 1), ('7@s.whatsapp.net', 1)`)
+
+	var out struct {
+		Members []db.CircleMember `json:"members"`
+	}
+	h := func(w http.ResponseWriter, r *http.Request) { s.handleCircleEntity(w, r, c.ID) }
+	if code := call(t, h, "GET", "/api/v2/circles/"+strconv.FormatInt(c.ID, 10), nil, &out); code != 200 {
+		t.Fatalf("get: %d", code)
+	}
+	got := map[string]bool{}
+	for _, m := range out.Members {
+		got[m.MemberRef] = true
+	}
+	if got["secret@g.us"] || got["7@s.whatsapp.net"] {
+		t.Fatalf("hidden members shown while locked: %v", got)
+	}
+	if !got["open@g.us"] || !got["8@s.whatsapp.net"] {
+		t.Fatalf("normal members missing: %v", got)
+	}
+
+	var groups []db.Group
+	call(t, s.handleGroups, "GET", "/api/v2/groups", nil, &groups)
+	for _, g := range groups {
+		if g.JID == "secret@g.us" {
+			t.Fatal("hidden group listed while locked")
+		}
+	}
+	if len(groups) != 1 {
+		t.Fatalf("groups = %d, want 1", len(groups))
 	}
 }

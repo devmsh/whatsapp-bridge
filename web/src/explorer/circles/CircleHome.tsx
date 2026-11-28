@@ -10,6 +10,7 @@ import {
   type HomeChat,
   type HomeMeeting,
   type Me,
+  type MemberType,
   type Message,
   type NeedItem,
   type Tag,
@@ -19,8 +20,7 @@ import type { MentionEntry } from '../format'
 import { usePoll } from '../../hooks/usePoll'
 import { useTaskActions } from '../../hooks/useTaskActions'
 import { navigate, type CircleTab } from '../../router/hash'
-import { hasAnyChatUnlock, isUnlocked } from '../../hidden'
-import { HiddenLockModal } from '../HiddenLock'
+import { getChatUnlockToken, hasAnyChatUnlock, isUnlocked } from '../../hidden'
 import { MessageThread } from '../MessageThread'
 import { TaskView } from '../TaskView'
 import { TaskRow, Toast } from '../TaskRow'
@@ -30,6 +30,7 @@ import { clockTime } from '../format'
 import { KIND_BADGE, MAYBE_BADGE, RED_BADGE, dmFor, isMine, isOpen, isOverdue, personOf, requestedAt, shortDate } from '../taskUtil'
 import { CirclePeople } from './CirclePeople'
 import { CircleSettingsTab, splitNotes } from './CircleSettingsTab'
+import { AddMembers } from './AddMembers'
 
 const EMPTY: Task[] = []
 const user = (j: string) => j.split('@')[0].split(':')[0]
@@ -72,6 +73,38 @@ function writeSubs(id: number, on: boolean) {
   try {
     localStorage.setItem(subsKey(id), on ? '1' : '0')
   } catch {}
+}
+
+// keepKey: "Keep it" on the no-activity banner. It hides the banner for 30
+// days for that circle, then it asks again.
+const keepKey = (id: number) => 'wa.circle-keep.' + id
+const KEEP_FOR = 30 * 86400 * 1000
+function readKept(id: number): boolean {
+  try {
+    const at = Number(localStorage.getItem(keepKey(id)) || 0)
+    return at > 0 && Date.now() - at < KEEP_FOR
+  } catch {
+    return false
+  }
+}
+function writeKept(id: number) {
+  try {
+    localStorage.setItem(keepKey(id), String(Date.now()))
+  } catch {}
+}
+
+// The side panel is a full-screen layer below this width (Tailwind lg).
+const WIDE = '(min-width: 1024px)'
+function useWide(): boolean {
+  const [wide, setWide] = useState(() => typeof window === 'undefined' || !window.matchMedia || window.matchMedia(WIDE).matches)
+  useEffect(() => {
+    if (!window.matchMedia) return
+    const m = window.matchMedia(WIDE)
+    const on = () => setWide(m.matches)
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  return wide
 }
 
 // CircleHome is one circle's page inside the normal app layout. It has a
@@ -148,7 +181,8 @@ export function CircleHome({
   const [mergeFocus, setMergeFocus] = useState(false)
   const [taskTab, setTaskTab] = useState<TaskTab>('on_me')
   const [showAll, setShowAll] = useState({ needs: false, tasks: false, noTime: false, quiet: false })
-  const [staleHidden, setStaleHidden] = useState(false)
+  const [staleHidden, setStaleHidden] = useState(() => readKept(circleId))
+  const [adding, setAdding] = useState<MemberType | null>(null)
   const [remind, setRemind] = useState<{ name: string; jid: string } | null>(null)
   const [briefNote, setBriefNote] = useState('')
   const [settleErr, setSettleErr] = useState('')
@@ -163,7 +197,8 @@ export function CircleHome({
     setHome(null)
     setPanel(null)
     setMenuOpen(false)
-    setStaleHidden(false)
+    setAdding(null)
+    setStaleHidden(readKept(circleId))
     setShowAll({ needs: false, tasks: false, noTime: false, quiet: false })
     setBriefNote('')
   }, [circleId])
@@ -184,6 +219,32 @@ export function CircleHome({
     setVersion((v) => v + 1)
     onTasksChanged()
   }, [onTasksChanged])
+
+  // Lock or unlock of hidden chats (the sidebar badge, the lock dialog).
+  // The home data, the tasks and the open panel may show hidden chats, so
+  // after a relock they go away at once, then the page loads again.
+  useEffect(() => {
+    function onUnlock() {
+      if (!isUnlocked()) {
+        setHome(null)
+        setPanel(null)
+        setRemind(null)
+      }
+      setVersion((v) => v + 1)
+    }
+    // A chat opened with its own unlock was locked again: close its panel.
+    function onChatUnlock(e: Event) {
+      const jid = (e as CustomEvent<{ chatJID?: string }>).detail?.chatJID
+      if (!jid || getChatUnlockToken(jid)) return
+      setPanel((p) => (p?.kind === 'chat' && p.jid === jid ? null : p))
+    }
+    window.addEventListener('wa.unlock-changed', onUnlock)
+    window.addEventListener('wa.chat-unlock-changed', onChatUnlock)
+    return () => {
+      window.removeEventListener('wa.unlock-changed', onUnlock)
+      window.removeEventListener('wa.chat-unlock-changed', onChatUnlock)
+    }
+  }, [])
 
   // Tell the app which chat is on screen (only a chat panel shows one).
   const panelChat = panel?.kind === 'chat' ? panel.jid : null
@@ -229,6 +290,9 @@ export function CircleHome({
         }, 0)
         return
       }
+      // A reply or an edit is open in the panel chat: that Escape cancels
+      // it (MessageThread), the panel stays open.
+      if (document.querySelector('[data-escape-busy]')) return
       if (panelRef.current) {
         e.preventDefault()
         setPanel(null)
@@ -236,6 +300,46 @@ export function CircleHome({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Focus: opening the panel moves focus into it (a chat focuses its own
+  // composer), closing it gives focus back to the row that opened it.
+  const wide = useWide()
+  const asideRef = useRef<HTMLElement>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const panelOpen = panel != null
+  const panelKey = panel ? panel.kind + ':' + (panel.kind === 'chat' ? panel.jid : panel.kind === 'task' ? panel.id : panel.kind === 'meeting' ? panel.m.id : '') : ''
+  useEffect(() => {
+    if (!panelOpen) {
+      const el = openerRef.current
+      openerRef.current = null
+      if (el && el.isConnected) el.focus()
+      return
+    }
+  }, [panelOpen])
+  useEffect(() => {
+    if (!panelKey) return
+    const t = window.setTimeout(() => {
+      const a = asideRef.current
+      if (a && !a.contains(document.activeElement)) a.focus()
+    }, 0)
+    return () => window.clearTimeout(t)
+  }, [panelKey])
+  // Below lg the panel covers the page: the page under it is inert, so Tab
+  // stays in the panel.
+  useEffect(() => {
+    const el = pageRef.current
+    if (!el) return
+    el.toggleAttribute('inert', panelOpen && !wide)
+    return () => el.removeAttribute('inert')
+  }, [panelOpen, wide])
+  const showPanel = useCallback((p: Panel | null) => {
+    if (!panelRef.current && p) {
+      const a = document.activeElement
+      openerRef.current = a instanceof HTMLElement && a !== document.body ? a : null
+    }
+    setPanel(p)
   }, [])
 
   const circle = circles.find((c) => c.id === circleId) || home?.circle
@@ -289,8 +393,19 @@ export function CircleHome({
     }
   }
 
+  async function deleteThis() {
+    if (!circle || !confirm(`Delete the circle "${circle.name}"? Its chats and people are not deleted.`)) return
+    try {
+      await api.deleteCircle(circleId)
+      onCirclesChanged()
+      onDeleted()
+    } catch (e) {
+      alert('Could not delete: ' + (e as Error).message)
+    }
+  }
+
   const openChat = (jid: string, draft?: string, jump?: { id: string; ts?: number }) =>
-    setPanel({ kind: 'chat', jid, draft, jump })
+    showPanel({ kind: 'chat', jid, draft, jump })
 
   // --- header ---------------------------------------------------------------
   const crumbs = home?.breadcrumb || []
@@ -329,10 +444,19 @@ export function CircleHome({
           <h1 dir="auto" className="truncate text-2xl font-bold leading-tight text-neutral-100">
             <bdi>{circle?.name || 'Circle'}</bdi>
           </h1>
-          {purpose && (
+          {purpose ? (
             <p dir="auto" className="mt-0.5 text-sm text-neutral-300">
               {purpose}
             </p>
+          ) : (
+            circle && (
+              <p className="mt-0.5 text-sm text-neutral-400">
+                No purpose yet.{' '}
+                <button onClick={() => setTab('settings')} className="font-medium text-emerald-600 hover:underline">
+                  Add one line
+                </button>
+              </p>
+            )
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2 pt-1">
@@ -382,16 +506,7 @@ export function CircleHome({
                     {
                       label: 'Delete…',
                       danger: true,
-                      run: async () => {
-                        if (!circle || !confirm(`Delete the circle "${circle.name}"? Its chats and people are not deleted.`)) return
-                        try {
-                          await api.deleteCircle(circleId)
-                          onCirclesChanged()
-                          onDeleted()
-                        } catch (e) {
-                          alert('Could not delete: ' + (e as Error).message)
-                        }
-                      },
+                      run: deleteThis,
                     },
                   ].map((it) => (
                     <button
@@ -434,7 +549,7 @@ export function CircleHome({
                 <span className="text-neutral-500" aria-hidden>
                   ·
                 </span>
-                <button onClick={() => setPanel({ kind: 'briefing' })} className="font-medium text-emerald-600 hover:underline">
+                <button onClick={() => showPanel({ kind: 'briefing' })} className="font-medium text-emerald-600 hover:underline">
                   Read briefing
                 </button>
               </>
@@ -494,7 +609,7 @@ export function CircleHome({
         )
       else if (n.task_id)
         action = (
-          <button className={btn} onClick={() => setPanel({ kind: 'task', id: n.task_id! })}>
+          <button className={btn} onClick={() => showPanel({ kind: 'task', id: n.task_id! })}>
             Open
           </button>
         )
@@ -529,7 +644,7 @@ export function CircleHome({
         </button>
       ) : null
     }
-    const open = () => (n.task_id ? setPanel({ kind: 'task', id: n.task_id }) : n.chat_jid ? openChat(n.chat_jid) : undefined)
+    const open = () => (n.task_id ? showPanel({ kind: 'task', id: n.task_id }) : n.chat_jid ? openChat(n.chat_jid) : undefined)
     const on =
       (panel?.kind === 'task' && panel.id === n.task_id) || (!n.task_id && panel?.kind === 'chat' && panel.jid === n.chat_jid)
     return (
@@ -561,7 +676,7 @@ export function CircleHome({
   const meetingRow = (m: HomeMeeting) => (
     <button
       key={m.id}
-      onClick={() => setPanel({ kind: 'meeting', m })}
+      onClick={() => showPanel({ kind: 'meeting', m })}
       className={
         'flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-neutral-900 ' +
         (panel?.kind === 'meeting' && panel.m.id === m.id ? 'bg-neutral-900' : '')
@@ -607,6 +722,38 @@ export function CircleHome({
   const box = 'divide-y divide-neutral-800 overflow-hidden rounded-xl border border-neutral-800'
   const fold = 'mt-1.5 text-xs font-medium text-neutral-400 hover:text-neutral-200'
 
+  // A new circle with nothing in it: one clear next step, not four empty
+  // sections. member_count also counts hidden chats, so a circle that has
+  // only hidden chats is not called empty (and not offered for delete).
+  const empty =
+    !!home &&
+    (circle?.member_count ?? 0) === 0 &&
+    home.children.length === 0 &&
+    home.tasks.length === 0 &&
+    home.meetings.upcoming.length + home.meetings.recent.length + home.meetings.no_time.length === 0 &&
+    home.chats.active.length + home.chats.quiet.length === 0
+  const emptyTab = (
+    <div className="mt-10 rounded-2xl border border-dashed border-neutral-700 px-6 py-10 text-center">
+      <h2 className="text-lg font-semibold text-neutral-100">Nothing in this circle yet</h2>
+      <p className="mt-2 text-sm text-neutral-400">Add a group or a person. Their chats, tasks and meetings will show here.</p>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <button onClick={() => setAdding('group')} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-500">
+          Add a group
+        </button>
+        <button onClick={() => setAdding('contact')} className="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-900">
+          Add a person
+        </button>
+      </div>
+      <p className="mt-4 text-[13px] text-neutral-400">
+        Or{' '}
+        <button onClick={deleteThis} className="font-medium text-red-500 hover:underline">
+          delete this circle
+        </button>{' '}
+        if you do not need it.
+      </p>
+    </div>
+  )
+
   const homeTab = home && (
     <div className="pb-16">
       {hasKids && (
@@ -629,9 +776,16 @@ export function CircleHome({
       {home.stale && !staleHidden && (
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
           <span className="min-w-0 flex-1 text-neutral-200">
-            <b>No activity in 30 days.</b> No new messages, tasks or meetings. Archive this circle?
+            <b>No activity in 30 days.</b> No new messages, tasks or meetings. Keep it, or merge or delete it in Settings.
           </span>
-          <button onClick={() => setStaleHidden(true)} className="rounded-md border border-neutral-700 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-900">
+          <button
+            onClick={() => {
+              writeKept(circleId)
+              setStaleHidden(true)
+            }}
+            title="We ask again in 30 days"
+            className="rounded-md border border-neutral-700 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-900"
+          >
             Keep it
           </button>
           <button onClick={() => setTab('settings')} className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500">
@@ -701,7 +855,7 @@ export function CircleHome({
           )}{' '}
           {unsorted.n === 1 ? 'is' : 'are'} not sorted into a circle yet.{' '}
           <button onClick={onOpenTasksPage} className="font-medium text-emerald-600 hover:underline">
-            Open Tasks
+            Sort them
           </button>
         </div>
       )}
@@ -717,7 +871,7 @@ export function CircleHome({
               badge
               selected={panel?.kind === 'task' && panel.id === t.id}
               leaving={acts.leaving.has(t.id)}
-              onOpen={() => setPanel({ kind: 'task', id: t.id })}
+              onOpen={() => showPanel({ kind: 'task', id: t.id })}
               onToggleDone={() => acts.toggleDone(t)}
               onReject={() => acts.reject(t)}
               onOpenChat={() => openChat(t.origin_chat_jid, undefined, t.origin_message_id ? { id: t.origin_message_id, ts: t.requested_at || undefined } : undefined)}
@@ -839,7 +993,7 @@ export function CircleHome({
             onCirclesChanged={onCirclesChanged}
             onTagsChanged={onTagsChanged}
             onOpenMeeting={onOpenMeeting}
-            onOpenTask={(id) => setPanel({ kind: 'task', id })}
+            onOpenTask={(id) => showPanel({ kind: 'task', id })}
             onTasksChanged={reload}
             onOpenChatTasks={onOpenChatTasks}
             onOpenChat={(jid, draft) => openChat(jid, draft)}
@@ -915,7 +1069,7 @@ export function CircleHome({
 
   return (
     <div data-circle-tab={tab} className="relative flex h-full min-h-0">
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div ref={pageRef} className="min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[880px] px-4 pt-4 md:px-8 md:pt-6">
           {header}
           {!home && !failed && <p className="py-10 text-center text-sm text-neutral-400">Loading…</p>}
@@ -927,7 +1081,7 @@ export function CircleHome({
               </button>
             </div>
           )}
-          {home && tab === 'home' && homeTab}
+          {home && tab === 'home' && (empty ? emptyTab : homeTab)}
           {home && tab === 'people' && (
             <div className="mt-5">
               <CirclePeople
@@ -975,8 +1129,20 @@ export function CircleHome({
 
       {panel && (
         <aside
-          aria-label="Side panel"
-          className="@container absolute inset-0 z-20 flex min-h-0 flex-col bg-neutral-950 lg:relative lg:inset-auto lg:w-[440px] lg:shrink-0 lg:border-s lg:border-neutral-800"
+          ref={asideRef}
+          tabIndex={-1}
+          role={wide ? 'complementary' : 'dialog'}
+          aria-modal={wide ? undefined : true}
+          aria-label={
+            panel.kind === 'chat'
+              ? 'Chat: ' + (nameMap.get(panel.jid) || '+' + user(panel.jid))
+              : panel.kind === 'task'
+                ? 'Task'
+                : panel.kind === 'meeting'
+                  ? 'Meeting: ' + panel.m.title
+                  : 'Briefing'
+          }
+          className="@container absolute inset-0 z-20 flex min-h-0 flex-col bg-neutral-950 lg:relative lg:inset-auto lg:w-[440px] lg:shrink-0 lg:border-s lg:border-neutral-800 outline-none"
         >
           <div className="relative flex min-h-0 flex-1 flex-col">{panelBody}</div>
         </aside>
@@ -996,6 +1162,23 @@ export function CircleHome({
         />
       )}
       {exportOpen && circle && <ExportDialog circle={circle} onClose={() => setExportOpen(false)} />}
+      {adding && (
+        <AddMembers
+          circleId={circleId}
+          kind={adding}
+          existing={[]}
+          circles={circles}
+          chats={chats}
+          contacts={contacts}
+          groups={groups}
+          nameMap={nameMap}
+          onClose={() => setAdding(null)}
+          onAdded={() => {
+            onCirclesChanged()
+            reload()
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -1032,18 +1215,11 @@ function BriefingBody({ circleId }: { circleId: number }) {
   )
 }
 
-// ExportDialog downloads every chat of the circle as text. The file also has
-// hidden chats, so it asks you to unlock hidden chats first.
+// ExportDialog downloads every chat of the circle as text. The server
+// leaves out hidden, archived and deleted chats, so no unlock is needed.
 function ExportDialog({ circle, onClose }: { circle: Circle; onClose: () => void }) {
-  const [unlocked, setUnlocked] = useState(isUnlocked())
-  const [lockOpen, setLockOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => {
-    const on = () => setUnlocked(isUnlocked())
-    window.addEventListener('wa.unlock-changed', on)
-    return () => window.removeEventListener('wa.unlock-changed', on)
-  }, [])
   async function run() {
     setBusy(true)
     setError('')
@@ -1059,47 +1235,29 @@ function ExportDialog({ circle, onClose }: { circle: Circle; onClose: () => void
     }
   }
   return (
-    <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-        <div
-          role="dialog"
-          aria-label="Export chats"
-          onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-sm rounded-2xl border border-neutral-800 bg-neutral-900 p-5"
-        >
-          <h2 className="text-base font-semibold text-neutral-100">Export chats</h2>
-          <p className="mt-2 text-sm text-neutral-300">
-            This makes a .zip with every chat in <bdi>{circle.name}</bdi> and its sub-circles, as text.
-          </p>
-          <p className="mt-2 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-700 [[data-theme=dark]_&]:text-amber-300">
-            The file also has your hidden chats. {unlocked ? 'Hidden chats are unlocked.' : 'Unlock hidden chats first.'}
-          </p>
-          {error && <p className="mt-2 text-xs text-red-500">{error}</p>}
-          <div className="mt-4 flex justify-end gap-2">
-            <button onClick={onClose} className="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800">
-              Cancel
-            </button>
-            {unlocked ? (
-              <button onClick={run} disabled={busy} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
-                {busy ? 'Preparing…' : 'Download'}
-              </button>
-            ) : (
-              <button onClick={() => setLockOpen(true)} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white">
-                Unlock
-              </button>
-            )}
-          </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export chats"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl border border-neutral-800 bg-neutral-900 p-5"
+      >
+        <h2 className="text-base font-semibold text-neutral-100">Export chats</h2>
+        <p className="mt-2 text-sm text-neutral-300">
+          This makes a .zip with every chat in <bdi>{circle.name}</bdi> and its sub-circles, as text.
+        </p>
+        <p className="mt-2 text-sm text-neutral-400">Hidden, archived and deleted chats are not in the file.</p>
+        {error && <p className="mt-2 text-xs text-red-500">{error}</p>}
+        <div className="mt-4 flex justify-end gap-2">
+          <button onClick={onClose} className="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800">
+            Cancel
+          </button>
+          <button onClick={run} disabled={busy} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
+            {busy ? 'Preparing…' : 'Download'}
+          </button>
         </div>
       </div>
-      {lockOpen && (
-        <HiddenLockModal
-          onUnlocked={() => {
-            setLockOpen(false)
-            setUnlocked(isUnlocked())
-          }}
-          onClose={() => setLockOpen(false)}
-        />
-      )}
-    </>
+    </div>
   )
 }

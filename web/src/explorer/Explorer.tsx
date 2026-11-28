@@ -519,6 +519,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         if (t.tagName === 'SELECT' || t.isContentEditable || (v && v.length > 0)) return
       }
       if (document.querySelector('.fixed.inset-0')) return
+      // A reply or an edit is open: that Escape cancels it, not Focus.
+      if (document.querySelector('[data-escape-busy]')) return
       e.preventDefault()
       setFocusId(null)
     }
@@ -558,7 +560,9 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // The chat on screen: the circle page's side panel chat while a circle
   // page is open, else the open chat.
   const onCirclePage = tab === 'circles' && circleId != null && !recoOpen && !unassignedOpen
-  const visibleJid = onCirclePage ? circleChat : selected
+  // On the Circles tab with no circle open, the main pane shows "Pick a
+  // circle" (or Suggestions / Unsorted), not the last chat.
+  const visibleJid = onCirclePage ? circleChat : tab === 'circles' ? null : selected
 
   // Tell the macOS shell which chat is on screen so it can suppress banners
   // for the thread the user is already reading.
@@ -846,7 +850,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   }, [])
 
   // Row counts for the circle tree (needs you, open tasks, next meeting).
-  const circleCounts = useCircleCounts(circles, tab === 'circles')
+  const circleCounts = useCircleCounts(circles, tab === 'circles', taskVersion)
 
   const openReco = useCallback(() => {
     if (parseHash(window.location.hash).kind === 'circle') navigate({ kind: 'circles' })
@@ -877,7 +881,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // phone, so below `md` we show ONE pane: the list, or — once the user
   // opens something — the main pane full-screen with a Back affordance.
   // detailOpen = the main pane is showing navigated-into content.
-  const detailOpen = recoOpen || unassignedOpen || selected != null || selectedTask != null
+  // A chat left selected from another tab is not on screen in Circles.
+  const detailOpen = recoOpen || unassignedOpen || (selected != null && tab !== 'circles') || selectedTask != null
   // The Tasks tab renders its list in <main> (the sidebar holds only the
   // scope picker), so treat that tab as "show main" on mobile too.
   const showMainMobile =
@@ -1423,7 +1428,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             onOpenCircleTasks={openCircleTasks}
             onOpenTasksPage={() => {
               setSelectedTask(null)
-              setTaskSelection({ kind: 'view', view: 'on_me' })
+              setTaskSelection({ kind: 'view', view: 'unsorted' })
               setTab('tasks')
             }}
             onOpenMeeting={openMeeting}
