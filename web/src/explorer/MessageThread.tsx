@@ -70,6 +70,7 @@ export function MessageThread({
   openTaskCount = 0,
   tasksPanelOpen = false,
   onToggleTasksPanel,
+  onClosePanel,
 }: {
   jid: string
   chats: Chat[]
@@ -111,6 +112,10 @@ export function MessageThread({
   tasksPanelOpen?: boolean
   /** Opens or closes the chat tasks panel. No pill without it. */
   onToggleTasksPanel?: () => void
+  /** The chat is in a side panel (the circle home). The header gets Back
+   *  (phone) and Close (wide) and is lighter: no tags button and no AI
+   *  purpose line (the full chat keeps them). */
+  onClosePanel?: () => void
 }) {
   const [messages, setMessages] = useState<Message[]>([])
   // Protocol-level events scoped to this chat (disappearing-timer changes,
@@ -884,7 +889,17 @@ export function MessageThread({
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-neutral-800 px-4 py-3">
+      <header className={'flex items-center border-b border-neutral-800 ' + (onClosePanel ? 'gap-2.5 px-3 py-2' : 'gap-3 px-4 py-3')}>
+        {onClosePanel && (
+          <button
+            onClick={onClosePanel}
+            aria-label="Back"
+            title="Back"
+            className="-ms-1 shrink-0 rounded-md px-1.5 py-1 text-sm text-neutral-300 hover:bg-neutral-900 lg:hidden"
+          >
+            ‹ Back
+          </button>
+        )}
         <button
           onClick={() => setShowDashboard(true)}
           title="See everything about this chat"
@@ -1050,7 +1065,7 @@ export function MessageThread({
             </div>
           )}
         </div>
-        {isContact && (
+        {isContact && !onClosePanel && (
           <TagEditor
             jid={jid}
             tags={contactTags[jid] || []}
@@ -1245,9 +1260,19 @@ export function MessageThread({
             </div>
           }
         />
+        {onClosePanel && (
+          <button
+            onClick={onClosePanel}
+            aria-label="Close"
+            title="Close (Esc)"
+            className="hidden shrink-0 rounded-md p-1 text-neutral-400 hover:bg-neutral-900 hover:text-neutral-100 lg:block"
+          >
+            ✕
+          </button>
+        )}
       </header>
 
-      {(group || isContact) && <ProfileCard type={group ? 'group' : 'contact'} ref_={jid} />}
+      {(group || isContact) && !onClosePanel && <ProfileCard type={group ? 'group' : 'contact'} ref_={jid} />}
 
       {searchOpen && (
         <SearchBar
@@ -1885,6 +1910,24 @@ function Composer({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jid])
+
+  // An emptied box drops the saved draft, whatever emptied it (not only a
+  // keystroke): else the old draft comes back the next time the chat opens.
+  // Only a change from some text to none counts, so the first render (still
+  // empty while the draft loads) never removes it. Leaving edit mode empties
+  // the box too, but the saved draft is the text from before the edit: keep it.
+  const prevBox = useRef({ text: '', editing: false })
+  useEffect(() => {
+    const was = prevBox.current
+    prevBox.current = { text, editing: !!editingMsg }
+    if (!was.text.trim() || text.trim() || editingMsg || was.editing) return
+    try {
+      if (localStorage.getItem(draftKey(jid)) == null) return
+      localStorage.removeItem(draftKey(jid))
+      window.dispatchEvent(new CustomEvent('wa.draft-changed'))
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, editingMsg])
 
   // --- voice recording ---
 

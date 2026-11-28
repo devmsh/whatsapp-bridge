@@ -69,6 +69,19 @@ type NeedItem struct {
 	ChatName string  `json:"chat_name,omitempty"`
 	TS       int64   `json:"ts"`
 	Count    int     `json:"count,omitempty"` // mentions: how many unread
+	// CircleID and CircleName are the sub-circle the item comes from, when
+	// it is rolled up from one ("in MoFA"). Empty when it is the open circle.
+	CircleID   int64  `json:"circle_id,omitempty"`
+	CircleName string `json:"circle_name,omitempty"`
+}
+
+// HomeTask is a task row of the circle home: the task, plus the sub-circle
+// it comes from when it is rolled up from one ("in MoFA"). Empty when the
+// task is in the open circle itself.
+type HomeTask struct {
+	Task
+	CircleID   int64  `json:"circle_id,omitempty"`
+	CircleName string `json:"circle_name,omitempty"`
 }
 
 // HomeMeeting is a meeting row.
@@ -91,6 +104,7 @@ type HomeChat struct {
 	UnreadCount   int    `json:"unread_count"`
 	Archived      bool   `json:"archived"`
 	AwaitingReply bool   `json:"awaiting_reply,omitempty"`
+	circle        int64  // the (sub-)circle the chat comes from
 }
 
 // HomePerson is a person row.
@@ -135,7 +149,7 @@ type CircleHome struct {
 	Children     []HomeChild  `json:"children"`
 	Counts       HomeCounts   `json:"counts"`
 	NeedsYou     []NeedItem   `json:"needs_you"`
-	Tasks        []Task       `json:"tasks"`
+	Tasks        []HomeTask   `json:"tasks"`
 	Meetings     HomeMeetings `json:"meetings"`
 	Chats        HomeChats    `json:"chats"`
 	People       HomePeople   `json:"people"`
@@ -175,19 +189,11 @@ func (s *Store) CircleHome(id int64, opt HomeOptions) (*CircleHome, error) {
 	if err != nil || c == nil {
 		return nil, err
 	}
-	m, err := s.LoadCircleModel()
+	d, err := s.newHomeData(opt)
 	if err != nil {
 		return nil, err
 	}
-	d := &homeData{s: s, m: m, opt: opt, now: opt.Now, meetings: map[int64][]HomeMeeting{},
-		chats: map[string]Chat{}, deleted: map[string]bool{}, names: map[string]string{},
-		lastIn: map[string]bool{}, mentions: map[string]int{}}
-	if d.now == 0 {
-		d.now = time.Now().Unix()
-	}
-	if err := d.load(); err != nil {
-		return nil, err
-	}
+	m := d.m
 
 	h := &CircleHome{Circle: c, Subs: opt.Subs, Breadcrumb: []HomeRef{}, Children: []HomeChild{}}
 	for _, pid := range m.Path(id) {
@@ -214,6 +220,70 @@ func (s *Store) CircleHome(id int64, opt HomeOptions) (*CircleHome, error) {
 		h.Digest = &HomeDigest{Date: dg.GeneratedAt, AgeDays: int((d.now - dg.GeneratedAt) / 86400)}
 	}
 	return h, nil
+}
+
+// newHomeData loads the circle model and the shared rows once.
+func (s *Store) newHomeData(opt HomeOptions) (*homeData, error) {
+	m, err := s.LoadCircleModel()
+	if err != nil {
+		return nil, err
+	}
+	d := &homeData{s: s, m: m, opt: opt, now: opt.Now, meetings: map[int64][]HomeMeeting{},
+		chats: map[string]Chat{}, deleted: map[string]bool{}, names: map[string]string{},
+		lastIn: map[string]bool{}, mentions: map[string]int{}}
+	if d.now == 0 {
+		d.now = time.Now().Unix()
+	}
+	if err := d.load(); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// CircleRowCounts are the numbers on one row of the circle tree.
+type CircleRowCounts struct {
+	ID        int64 `json:"id"`
+	NeedsYou  int   `json:"needs_you"`
+	OpenTasks int   `json:"open_tasks"`
+	// NextMeeting is the start of the next meeting that is not closed (any
+	// day ahead, not only the next 14), 0 when there is none.
+	NextMeeting int64 `json:"next_meeting"`
+}
+
+// CircleCounts gives the tree row numbers of every circle in one pass: the
+// rows are loaded once and shared, like the sub-circle cards of a home. The
+// roll-up rules are the home's (opt.Subs), so a row matches its page.
+func (s *Store) CircleCounts(opt HomeOptions) ([]CircleRowCounts, error) {
+	d, err := s.newHomeData(opt)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(d.m.Circles))
+	for id := range d.m.Circles {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	out := make([]CircleRowCounts, 0, len(ids))
+	for _, id := range ids {
+		p := d.build(id, opt.Subs, false)
+		row := CircleRowCounts{ID: id, NeedsYou: p.Counts.NeedsYou, OpenTasks: p.Counts.OpenTasks.Total}
+		for cid := range d.m.Subtree(id, opt.Subs) {
+			for _, mt := range d.meetings[cid] {
+				if mt.StartsAt < d.now || meetingClosed(mt.Status) {
+					continue
+				}
+				if row.NextMeeting == 0 || mt.StartsAt < row.NextMeeting {
+					row.NextMeeting = mt.StartsAt
+				}
+			}
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func meetingClosed(status string) bool {
+	return status == "cancelled" || status == "lapsed" || status == "resolved"
 }
 
 func (d *homeData) hide(jid string) bool {
@@ -305,10 +375,32 @@ func (d *homeData) awaiting(jid string, c Chat) bool {
 	return v
 }
 
+// from picks the sub-circle an item comes from, for the "in MoFA" chip. It
+// is 0 when the item is linked to the open circle itself, or to no circle of
+// the tree. With several, the first in the list wins.
+func (d *homeData) from(open int64, tree map[int64]bool, ids []int64) (int64, string) {
+	pick := int64(0)
+	for _, cid := range ids {
+		if cid == open {
+			return 0, ""
+		}
+		if pick == 0 && cid != 0 && tree[cid] {
+			pick = cid
+		}
+	}
+	if pick == 0 {
+		return 0, ""
+	}
+	if c, ok := d.m.Circles[pick]; ok {
+		return pick, c.Name
+	}
+	return 0, ""
+}
+
 type homePart struct {
 	Counts       HomeCounts
 	NeedsYou     []NeedItem
-	Tasks        []Task
+	Tasks        []HomeTask
 	Meetings     HomeMeetings
 	Chats        HomeChats
 	People       HomePeople
@@ -322,7 +414,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 	var p homePart
 	m := d.m
 	tree := m.Subtree(id, subs)
-	p.Tasks = []Task{}
+	p.Tasks = []HomeTask{}
 	p.NeedsYou = []NeedItem{}
 	p.Meetings.Upcoming, p.Meetings.Recent, p.Meetings.NoTime = []HomeMeeting{}, []HomeMeeting{}, []HomeMeeting{}
 	p.Chats.Active, p.Chats.Quiet = []HomeChat{}, []HomeChat{}
@@ -341,7 +433,8 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		if !in {
 			continue
 		}
-		p.Tasks = append(p.Tasks, t)
+		fromID, fromName := d.from(id, tree, t.CircleIDs)
+		p.Tasks = append(p.Tasks, HomeTask{Task: t, CircleID: fromID, CircleName: fromName})
 		p.Counts.OpenTasks.Total++
 		switch t.Kind {
 		case KindAskedByMe:
@@ -355,15 +448,16 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		switch {
 		case t.DueAt > 0 && t.DueAt < d.now:
 			p.NeedsYou = append(p.NeedsYou, NeedItem{Kind: "overdue", Score: 3, TaskID: t.ID, Title: t.Title,
-				ChatJID: t.OriginChatJID, ChatName: chatName, TS: t.DueAt})
+				ChatJID: t.OriginChatJID, ChatName: chatName, TS: t.DueAt, CircleID: fromID, CircleName: fromName})
 		case t.DueAt >= d.now && t.DueAt <= dayEnd:
 			p.NeedsYou = append(p.NeedsYou, NeedItem{Kind: "due_today", Score: 2, TaskID: t.ID, Title: t.Title,
-				ChatJID: t.OriginChatJID, ChatName: chatName, TS: t.DueAt})
+				ChatJID: t.OriginChatJID, ChatName: chatName, TS: t.DueAt, CircleID: fromID, CircleName: fromName})
 		}
 		if t.MaybeDone != nil {
 			p.Counts.MaybeDone++
 			p.NeedsYou = append(p.NeedsYou, NeedItem{Kind: "maybe_done", Score: 1.5, TaskID: t.ID, Title: t.Title,
-				ChatJID: t.MaybeDone.ChatJID, ChatName: d.chatName(t.MaybeDone.ChatJID), TS: t.MaybeDone.TS})
+				ChatJID: t.MaybeDone.ChatJID, ChatName: d.chatName(t.MaybeDone.ChatJID), TS: t.MaybeDone.TS,
+				CircleID: fromID, CircleName: fromName})
 		}
 	}
 
@@ -375,7 +469,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 				continue
 			}
 			seenMeeting[mt.ID] = true
-			closed := mt.Status == "cancelled" || mt.Status == "lapsed" || mt.Status == "resolved"
+			closed := meetingClosed(mt.Status)
 			switch {
 			case mt.StartsAt == 0:
 				if !closed && mt.Status != "held" {
@@ -403,6 +497,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 	byKey := map[string]int{}
 	rowsOut := []HomeChat{}
 	unread := map[string]int{}
+	chatCircle := map[string]int64{}
 	for _, ch := range cc {
 		if d.deleted[ch.JID] || d.hide(ch.JID) {
 			continue
@@ -419,7 +514,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 			key = pp.Key
 		}
 		row := HomeChat{JID: ch.JID, Kind: kind, Via: ch.Via, LastMessageAt: c.LastMessageAt,
-			UnreadCount: c.UnreadCount, Archived: c.IsArchived}
+			UnreadCount: c.UnreadCount, Archived: c.IsArchived, circle: ch.CircleID}
 		if i, ok := byKey[key]; ok {
 			if row.LastMessageAt > rowsOut[i].LastMessageAt {
 				row.UnreadCount += rowsOut[i].UnreadCount
@@ -442,6 +537,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		}
 		if r.UnreadCount > 0 && !r.Archived {
 			unread[r.JID] = r.UnreadCount
+			chatCircle[r.JID] = r.circle
 		}
 		active := !r.Archived && r.LastMessageAt >= d.now-homeActiveWindow
 		if active {
@@ -451,8 +547,9 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 			r.Name = d.chatName(r.JID)
 		}
 		if r.AwaitingReply {
+			fromID, fromName := d.from(id, tree, []int64{r.circle})
 			p.NeedsYou = append(p.NeedsYou, NeedItem{Kind: "awaiting_reply", Score: 2.5, Title: "Waiting for your reply",
-				ChatJID: r.JID, ChatName: r.Name, TS: r.LastMessageAt})
+				ChatJID: r.JID, ChatName: r.Name, TS: r.LastMessageAt, CircleID: fromID, CircleName: fromName})
 		}
 		if lists {
 			if active {
@@ -482,8 +579,9 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		for j := range unread {
 			if n := d.mentions[j]; n > 0 {
 				c := d.chats[j]
+				fromID, fromName := d.from(id, tree, []int64{chatCircle[j]})
 				p.NeedsYou = append(p.NeedsYou, NeedItem{Kind: "mention", Score: 1, Title: "You were mentioned",
-					ChatJID: j, ChatName: d.chatName(j), TS: c.LastMessageAt, Count: n})
+					ChatJID: j, ChatName: d.chatName(j), TS: c.LastMessageAt, Count: n, CircleID: fromID, CircleName: fromName})
 			}
 		}
 	}

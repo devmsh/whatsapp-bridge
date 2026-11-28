@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, type Circle, type Meeting } from '../../api'
+import type { Circle } from '../../api'
 import { usePoll } from '../../hooks/usePoll'
 import { clockTime } from '../format'
 import type { RowCounts } from './CircleTree'
 
 // useCircleCounts gives the numbers on each row of the circle tree:
-// needs you, open tasks (both from the circle home API, so they match the
-// page), and the day of the next meeting.
+// needs you, open tasks and the day of the next meeting.
 //
-// The home API gives the counts of a circle and of its direct sub-circles.
-// So one call per top-level circle and per circle that has sub-circles
-// covers every row. The calls go 3 at a time, not all at once.
+// One call (GET /api/v2/circles/counts) gives every circle. It uses the
+// circle home rules (sub-circles rolled up, hidden chats out while locked),
+// so a row matches its page.
 //
 // When it loads again:
 //   - every 5 minutes while the app is visible and the Circles tab is open
@@ -20,12 +19,25 @@ import type { RowCounts } from './CircleTree'
 //     changes,
 //   - when you come back to the Circles tab, only if one of those changed
 //     while you were away or the numbers are older than 5 minutes.
-const BATCH = 3
 const MAX_AGE = 300_000
 
+// CircleRowCounts is one row of GET /api/v2/circles/counts.
+interface CircleRowCounts {
+  id: number
+  needs_you: number
+  open_tasks: number
+  /** Unix seconds of the next meeting, 0 when there is none. */
+  next_meeting: number
+}
+
+async function fetchCircleCounts(): Promise<CircleRowCounts[]> {
+  const res = await fetch('/api/v2/circles/counts?subs=1')
+  if (!res.ok) throw new Error(`${res.status}`)
+  return res.json()
+}
+
 export function useCircleCounts(circles: Circle[], enabled: boolean, version = 0): Map<number, RowCounts> {
-  const [raw, setRaw] = useState<Map<number, { needs: number; open: number }>>(new Map())
-  const [meetings, setMeetings] = useState<Meeting[]>([])
+  const [raw, setRaw] = useState<Map<number, CircleRowCounts>>(new Map())
   const [unlockV, setUnlockV] = useState(0)
   useEffect(() => {
     const on = () => setUnlockV((v) => v + 1)
@@ -33,17 +45,16 @@ export function useCircleCounts(circles: Circle[], enabled: boolean, version = 0
     return () => window.removeEventListener('wa.unlock-changed', on)
   }, [])
 
-  // Which circles to ask: top level, and any circle with sub-circles.
-  const askIds = useMemo(() => {
-    const ids: number[] = []
-    for (const c of circles) {
-      const top = !c.parent_ids || c.parent_ids.length === 0
-      if (top || (c.child_circles?.length ?? 0) > 0) ids.push(c.id)
-    }
-    return ids.sort((a, b) => a - b)
-  }, [circles])
-  const askKey = askIds.join(',')
-  const key = `${askKey}|${version}|${unlockV}`
+  // The circle list changes (a new circle, a new nesting): load again.
+  const shape = useMemo(
+    () =>
+      circles
+        .map((c) => `${c.id}:${(c.parent_ids || []).join('.')}`)
+        .sort()
+        .join(','),
+    [circles],
+  )
+  const key = `${shape}|${version}|${unlockV}`
 
   const enabledRef = useRef(enabled)
   enabledRef.current = enabled
@@ -51,31 +62,17 @@ export function useCircleCounts(circles: Circle[], enabled: boolean, version = 0
   const seq = useRef(0)
 
   const load = useCallback(async () => {
-    if (!enabledRef.current || askIds.length === 0) return
+    if (!enabledRef.current || !shape) return
     const my = ++seq.current
     last.current = { key, at: Date.now() }
-    const out = new Map<number, { needs: number; open: number }>()
-    // Only the newest load may write (an older one can end later).
-    for (let i = 0; i < askIds.length; i += BATCH) {
-      await Promise.all(
-        askIds.slice(i, i + BATCH).map((id) =>
-          api
-            .circleHome(id, true)
-            .then((h) => {
-              out.set(id, { needs: h.counts.needs_you, open: h.counts.open_tasks.total })
-              for (const ch of h.children || [])
-                out.set(ch.id, { needs: ch.counts.needs_you, open: ch.counts.open_tasks.total })
-            })
-            .catch(() => {}),
-        ),
-      )
+    try {
+      const rows = await fetchCircleCounts()
+      // Only the newest load may write (an older one can end later).
       if (my !== seq.current) return
+      setRaw(new Map((rows || []).map((r) => [r.id, r])))
+    } catch {
+      // Keep the old numbers; the next tick tries again.
     }
-    setRaw(out)
-    api
-      .meetings({ upcoming: true })
-      .then((m) => my === seq.current && setMeetings(m || []))
-      .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
   // usePoll ticks at once when `load` changes (a new key) and when the app
@@ -91,36 +88,20 @@ export function useCircleCounts(circles: Circle[], enabled: boolean, version = 0
   }, [enabled, tick])
 
   return useMemo(() => {
-    // Next meeting per circle, rolled up to every parent above it.
-    const parents = new Map<number, number[]>()
-    for (const c of circles) parents.set(c.id, c.parent_ids || [])
-    const next = new Map<number, number>()
     const now = Date.now() / 1000
-    for (const m of meetings) {
-      const at = m.starts_at || 0
-      if (!at || at < now) continue
-      const seen = new Set<number>()
-      const stack = (m.circles || []).map((c) => c.id)
-      while (stack.length) {
-        const id = stack.pop()!
-        if (seen.has(id)) continue
-        seen.add(id)
-        const cur = next.get(id)
-        if (cur == null || at < cur) next.set(id, at)
-        stack.push(...(parents.get(id) || []))
-      }
-    }
     const out = new Map<number, RowCounts>()
     for (const c of circles) {
       const r = raw.get(c.id)
+      // A meeting that started since the last load is not "next" any more.
+      const next = r?.next_meeting && r.next_meeting >= now ? r.next_meeting : undefined
       out.set(c.id, {
-        needs: r?.needs || undefined,
-        open: r?.open || undefined,
-        next: dayText(next.get(c.id)),
+        needs: r?.needs_you || undefined,
+        open: r?.open_tasks || undefined,
+        next: dayText(next),
       })
     }
     return out
-  }, [circles, raw, meetings])
+  }, [circles, raw])
 }
 
 // dayText: "14:00" for today, a short day name for this week, else a date.

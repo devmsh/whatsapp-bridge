@@ -170,11 +170,41 @@ export function MessageBubble({
       />
     ) : null
 
+  // Touch (a phone): a tap on the row shows its action strip, a tap anywhere
+  // else hides it. A hover after a tap can stick on touch screens, so in
+  // touch mode the strip follows the tap, not the hover. A mouse click puts
+  // the row back on hover.
+  const rowRef = useRef<HTMLDivElement>(null)
+  const [touch, setTouch] = useState<'off' | 'shown' | 'hidden'>('off')
+  // The strip shows on a tap (a click), not on a pointer down, so a finger
+  // that scrolls the chat does not open it.
+  const pointer = useRef('mouse')
+  function onRowPointerDown(e: React.PointerEvent) {
+    pointer.current = e.pointerType
+    if (e.pointerType === 'mouse') setTouch('off')
+  }
+  function onRowClick() {
+    if (pointer.current !== 'mouse') setTouch('shown')
+  }
+  useEffect(() => {
+    if (touch !== 'shown') return
+    function onDown(e: PointerEvent) {
+      if (!rowRef.current?.contains(e.target as Node)) setTouch('hidden')
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    return () => window.removeEventListener('pointerdown', onDown, true)
+  }, [touch])
+
   return (
     // In a narrow chat (the circle side panel, a "chat" container under
     // 560px) the hover actions float above the row, so the bubble keeps the
     // width. A full-width chat looks the same as before.
-    <div className={'group/row flex items-end gap-2 @max-[560px]/chat:relative ' + (mine ? 'justify-end' : 'justify-start')}>
+    <div
+      ref={rowRef}
+      onPointerDown={onRowPointerDown}
+      onClick={onRowClick}
+      className={'group/row flex items-end gap-2 @max-[560px]/chat:relative ' + (mine ? 'justify-end' : 'justify-start')}
+    >
       {showAvatarSlot && (
         firstInGroup ? (
           <ChatAvatar jid={msg.sender} title={senderFull} size={28} clickable />
@@ -201,6 +231,7 @@ export function MessageBubble({
           isPinned={isPinned}
           isStarred={!!msg.is_starred}
           side="left"
+          touch={touch}
         />
       )}
       <div
@@ -431,6 +462,7 @@ export function MessageBubble({
           isPinned={isPinned}
           isStarred={!!msg.is_starred}
           side="right"
+          touch={touch}
         />
       )}
     </div>
@@ -457,6 +489,7 @@ function BubbleActions({
   onPin,
   isPinned,
   side,
+  touch = 'off',
 }: {
   onReply?: () => void
   onReact?: (emoji: string) => void
@@ -490,6 +523,9 @@ function BubbleActions({
   onPin?: () => void
   isPinned?: boolean
   side: 'left' | 'right'
+  /** Touch mode of the row: 'shown' after a tap on it, 'hidden' after a
+   *  tap elsewhere, 'off' with a mouse (the strip shows on hover). */
+  touch?: 'off' | 'shown' | 'hidden'
 }) {
   // Brief "✓ Copied" affordance on the Copy button — clears after a
   // beat so the user gets immediate feedback without a separate toast.
@@ -517,9 +553,12 @@ function BubbleActions({
   // In a narrow chat the cluster floats over the message above, so when it
   // is hidden it must also be "invisible": an element with opacity 0 still
   // takes clicks and hover.
-  const visibility = pickerOpen
-    ? 'opacity-100'
-    : 'opacity-0 group-hover/row:opacity-100 @max-[560px]/chat:invisible @max-[560px]/chat:group-hover/row:visible'
+  const visibility =
+    pickerOpen || touch === 'shown'
+      ? 'opacity-100'
+      : touch === 'hidden'
+        ? 'invisible opacity-0'
+        : 'opacity-0 group-hover/row:opacity-100 @max-[560px]/chat:invisible @max-[560px]/chat:group-hover/row:visible'
 
   return (
     <div
@@ -924,16 +963,16 @@ function ReactionPicker({
   )
 }
 
-// ReplyButton: small circular hover-only action that mirrors WhatsApp's reply
-// chevron. Hidden until you hover the row; clicking sets the row's message as
-// the composer's reply target.
+// ReplyButton: small circular action that mirrors WhatsApp's reply chevron.
+// It lives in BubbleActions, which shows and hides the whole strip (hover,
+// or a tap on a phone); clicking sets the row's message as the reply target.
 function ReplyButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
       title="Reply"
       aria-label="Reply"
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-400 opacity-0 transition hover:bg-neutral-700 hover:text-neutral-100 group-hover/row:opacity-100"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-800/80 text-neutral-400 transition hover:bg-neutral-700 hover:text-neutral-100"
     >
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M9 17 4 12 9 7" />
