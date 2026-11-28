@@ -611,6 +611,35 @@ export interface Task {
   requested_at?: number // when the work was asked (origin message time)
   message_count: number
   circle_ids?: number[]
+  // Who must act ('' = unknown, e.g. an old manual task).
+  kind: TaskKind
+  owner_name: string // the assignee's name ('' when nobody)
+  requester_name: string // the creator's name
+  chat_name: string // the origin chat's name
+  items: string[] // the "- " lines of the description
+  evidence: string // the words that caused an extracted task
+  engine: string
+  confidence: number
+}
+
+export type TaskKind = 'on_me' | 'asked_by_me' | 'team_client' | ''
+
+// GET /api/v2/tasks/counts — numbers for the Tasks sidebar. Open tasks only
+// for the three kinds; due_soon is the next 3 days.
+export interface TaskCounts {
+  on_me: number
+  asked_by_me: number
+  team_client: number
+  done: number
+  not_a_task: number
+  overdue: number
+  due_soon: number
+}
+
+// GET /api/v2/me — the account owner in both forms.
+export interface Me {
+  own_jid: string
+  own_lid: string
 }
 
 // Result of POST /api/v2/tasks/cluster — how the cluster pass changed the tree.
@@ -1497,14 +1526,29 @@ export const api = {
 
   // --- tasks ---
   tasks: async (
-    params: { status?: string; chat?: string; circle?: number; review?: TaskReviewStatus } = {},
+    params: {
+      status?: string
+      chat?: string
+      circle?: number
+      review?: TaskReviewStatus
+      kind?: Exclude<TaskKind, ''>
+    } = {},
   ): Promise<Task[]> => {
     const q = new URLSearchParams()
     if (params.status) q.set('status', params.status)
+    if (params.kind) q.set('kind', params.kind)
     if (params.chat) q.set('chat', params.chat)
     if (params.circle) q.set('circle', String(params.circle))
     if (params.review) q.set('review', params.review)
     const res = await fetch('/api/v2/tasks' + (q.toString() ? `?${q}` : ''))
+    return res.json()
+  },
+  taskCounts: async (chat?: string): Promise<TaskCounts> => {
+    const res = await fetch('/api/v2/tasks/counts' + (chat ? `?chat=${encodeURIComponent(chat)}` : ''))
+    return res.json()
+  },
+  me: async (): Promise<Me> => {
+    const res = await fetch('/api/v2/me')
     return res.json()
   },
   reviewTask: (id: number, review: TaskReviewStatus) =>

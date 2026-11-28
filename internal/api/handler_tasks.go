@@ -9,7 +9,10 @@ import (
 )
 
 // handleTasks: GET list (filters), POST create.
-// GET /api/v2/tasks?status=&assignee=&chat=&circle=&review=
+// GET /api/v2/tasks?status=&assignee=&kind=&chat=&circle=&review=
+//
+// chat keeps tasks made in the chat or with a linked message in it (both DM
+// forms). kind is on_me | asked_by_me | team_client.
 func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -17,14 +20,27 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		var tasks []db.Task
 		var err error
 		switch {
-		case q.Get("chat") != "":
-			tasks, err = s.store.TasksForChat(q.Get("chat"))
 		case q.Get("circle") != "":
 			if id, e := strconv.ParseInt(q.Get("circle"), 10, 64); e == nil {
 				tasks, err = s.store.TasksForCircle(id)
 			}
+			// The circle list has no SQL filters: apply kind here.
+			if k := q.Get("kind"); k != "" && err == nil {
+				kept := tasks[:0]
+				for _, t := range tasks {
+					if t.Kind == k {
+						kept = append(kept, t)
+					}
+				}
+				tasks = kept
+			}
 		default:
-			tasks, err = s.store.ListTasks(q.Get("status"), q.Get("assignee"))
+			tasks, err = s.store.ListTasksFiltered(db.TaskFilter{
+				Status:   q.Get("status"),
+				Assignee: q.Get("assignee"),
+				Kind:     q.Get("kind"),
+				Chat:     q.Get("chat"),
+			})
 		}
 		if err != nil {
 			jsonError(w, 500, err.Error())
@@ -74,7 +90,12 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 400, "title required")
 			return
 		}
+		// A manual task is made by me. It is on me when it is mine (or
+		// nobody's), else I asked somebody.
+		me := s.store.LoadMe()
 		t, err := s.store.CreateTask(&db.Task{
+			CreatorJID:      me.JID,
+			Kind:            db.ManualTaskKind(me, req.AssigneeJID),
 			Title:           strings.TrimSpace(req.Title),
 			Description:     req.Description,
 			Status:          req.Status,
@@ -97,6 +118,38 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 	default:
 		methodNotAllowed(w)
 	}
+}
+
+// handleTaskCounts gives the numbers for the Tasks sidebar.
+// GET /api/v2/tasks/counts[?chat=<jid>]
+func (s *Server) handleTaskCounts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	// Same private-mode rule as the list: unlocked counts only hidden chats.
+	hidden := s.store.HiddenChatJIDs()
+	unlocked := s.isUnlocked(r)
+	c, err := s.store.CountTasks(r.URL.Query().Get("chat"), func(origin string) bool {
+		return hidden[origin] == unlocked
+	})
+	if err != nil {
+		jsonError(w, 500, err.Error())
+		return
+	}
+	jsonOK(w, c)
+}
+
+// handleMe tells the web who the account owner is, in both forms, so it does
+// not compare with the device JID.
+// GET /api/v2/me → {"own_jid","own_lid"}
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	me := s.store.LoadMe()
+	jsonOK(w, map[string]string{"own_jid": me.JID, "own_lid": me.LID})
 }
 
 // handleTaskByID routes /api/v2/tasks/{id} and sub-paths {id}/messages, {id}/circles.
@@ -194,8 +247,13 @@ func (s *Server) handleTaskEntity(w http.ResponseWriter, r *http.Request, id int
 		if req.Priority != nil {
 			t.Priority = *req.Priority
 		}
-		if req.AssigneeJID != nil {
+		if req.AssigneeJID != nil && *req.AssigneeJID != t.AssigneeJID {
 			t.AssigneeJID = *req.AssigneeJID
+			// A new owner can change who must act. A client's request to the
+			// team stays team work.
+			if t.Kind != db.KindTeamClient {
+				t.Kind = db.ManualTaskKind(s.store.LoadMe(), t.AssigneeJID)
+			}
 		}
 		if req.DueAt != nil {
 			t.DueAt = *req.DueAt

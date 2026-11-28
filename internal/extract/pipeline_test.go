@@ -180,6 +180,9 @@ func TestRunEndToEnd(t *testing.T) {
 	if task.CreatorJID != meJID {
 		t.Errorf("creator should be me, got %q", task.CreatorJID)
 	}
+	if stored, _ := st.GetTask(task.ID); stored == nil || stored.Kind != db.KindAskedByMe {
+		t.Errorf("the direction must be stored as the kind, got %+v", stored)
+	}
 	if task.Description != "- جهز العقد قبل الخميس" {
 		t.Errorf("description should list the items, got %q", task.Description)
 	}
