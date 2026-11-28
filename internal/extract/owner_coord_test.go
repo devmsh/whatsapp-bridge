@@ -109,7 +109,7 @@ func TestHandedOffAskIsDropped(t *testing.T) {
 	}
 	withMe := extract.Line{Text: "@966500000001 جهزيه بالتنسيق معي", FromMe: true, SenderJID: meJID,
 		Mentions: []string{saraJID}}
-	if extract.HandedOff(withMe, me) {
+	if extract.HandedOff(withMe, me, nil) {
 		t.Error("\"بالتنسيق معي\" keeps the follow-up with me")
 	}
 }
@@ -168,5 +168,118 @@ func TestNotYetMessageDoesNotClose(t *testing.T) {
 	}
 	if got, _ := st.GetTask(tk.ID); got.Status == "done" {
 		t.Error("task is done")
+	}
+}
+
+// TestYesFromSomeoneElseDoesNotStealTheOwner — a "تمام" with no reply, from
+// a person the request was not for, loses to the model's named owner. A
+// negated yes is not a yes.
+func TestYesFromSomeoneElseDoesNotStealTheOwner(t *testing.T) {
+	req := line("REQ", 100, "Me", "لازم تجهز العرض قبل الخميس")
+	req.SenderJID, req.FromMe = meJID, true
+	other := line("OK", 120, "Sami", "تمام")
+	other.SenderJID = samiJID
+	c := chunkWith(req, other)
+	v, _, ok := extract.Verify(c, proposal("#REQ", req.Text, "العرض"))
+	if !ok {
+		t.Fatal("verify")
+	}
+	roster := []extract.RosterPerson{{JID: saraJID, Name: "Sara Haddad"}, {JID: samiJID, Name: "Sami Nasser"}}
+	v.Task.OwnerText = "Sara Haddad"
+	if jid, src := extract.ResolveOwner(v, roster); jid != saraJID {
+		t.Errorf("owner = %q (%s), want Sara (the model's named owner)", jid, src)
+	}
+	// With no named owner, the quick yes is used.
+	v.Task.OwnerText = "unknown"
+	if jid, _ := extract.ResolveOwner(v, roster); jid != samiJID {
+		t.Errorf("owner = %q, want Sami from his yes", jid)
+	}
+	// A negated or look-alike yes is not a yes.
+	for _, no := range []string{"مش تمام", "مش اكيد", "not sure", "look", "book it?"} {
+		o := other
+		o.Text = no
+		v2, _, _ := extract.Verify(chunkWith(req, o), proposal("#REQ", req.Text, "العرض"))
+		v2.Task.OwnerText = "unknown"
+		if jid, _ := extract.ResolveOwner(v2, roster); jid == samiJID {
+			t.Errorf("%q read as a yes", no)
+		}
+	}
+}
+
+// TestPartnerOwnYesIsNotTheOwner — the partner's own "تمام" must not make
+// the partner the owner, even when the mention is in LID digits and the
+// sender in phone form.
+func TestPartnerOwnYesIsNotTheOwner(t *testing.T) {
+	st := newStore(t)
+	chat := "team@g.us"
+	seedPeople(t, st, chat)
+	st.StoreContact(&db.Contact{JID: "905523165964@s.whatsapp.net", LID: "157419191689245", Phone: "905523165964", Name: "Alaa Saqer"})
+	storeMsg(t, st, db.Message{ID: "REQ", ChatJID: chat, Sender: meJID, IsFromMe: true,
+		Content: "لازم تخلصي من RevXai بالتنسيق مع @157419191689245", Mentions: `["157419191689245@lid"]`, Timestamp: 1000})
+	storeMsg(t, st, db.Message{ID: "YES", ChatJID: chat, Sender: "905523165964@s.whatsapp.net",
+		Content: "تمام", ReplyToID: "REQ", Timestamp: 1010})
+	lines, err := extract.FetchLines(st, chat, 0, 2000)
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("FetchLines: %v %d", err, len(lines))
+	}
+	if len(extract.PartnerMentions(lines[0])) == 0 {
+		t.Fatal("the LID mention after \"مع\" must be a partner")
+	}
+	v, _, ok := extract.Verify(chunkWith(lines...), proposal("#REQ", "لازم تخلصي من RevXai", "RevXai"))
+	if !ok {
+		t.Fatal("verify")
+	}
+	if jid, _ := extract.ResolveOwner(v, nil); partyDigitsT(jid) == "905523165964" || partyDigitsT(jid) == "157419191689245" {
+		t.Errorf("the partner became the owner: %q", jid)
+	}
+
+	// Hand-built line: phone-form mention, LID digits in the text.
+	l := extract.Line{Text: "خلصيها بالتنسيق مع @157419191689245", Mentions: []string{"905523165964@s.whatsapp.net"}}
+	if len(extract.PartnerMentions(l)) != 1 {
+		t.Error("a phone-form mention with LID digits in the text was missed")
+	}
+}
+
+func partyDigitsT(jid string) string {
+	for i, r := range jid {
+		if r == '@' {
+			return jid[:i]
+		}
+	}
+	return jid
+}
+
+// TestHandOffNeedsAPerson — "بالتنسيق مع العميل" names no person: the ask is
+// kept. A roster name or a mention is a hand-off.
+func TestHandOffNeedsAPerson(t *testing.T) {
+	st := newStore(t)
+	seedPeople(t, st, "team@g.us")
+	me := extract.LoadSelf(st)
+	roster := []extract.RosterPerson{{JID: samiJID, Name: "Sami Nasser"}}
+	mk := func(text string) extract.Line {
+		return extract.Line{Text: text, FromMe: true, SenderJID: meJID}
+	}
+	for _, keep := range []string{"لازم تجهز العرض بالتنسيق مع العميل", "جهز الملف بالتنسيق مع المحاسب", "لازم تخلصها بالتنسيق مع الفريق"} {
+		if extract.HandedOff(mk(keep), me, roster) {
+			t.Errorf("%q is not a hand-off", keep)
+		}
+	}
+	if !extract.HandedOff(mk("لازم تجهز العرض بالتنسيق مع سامي Sami"), me, roster) {
+		t.Error("a roster name after \"بالتنسيق مع\" is a hand-off")
+	}
+}
+
+// TestNothingLeftIsNotUnfinished — "nothing left" and "I'll follow up if
+// needed" are not open work.
+func TestNothingLeftIsNotUnfinished(t *testing.T) {
+	for _, done := range []string{"ما باقي شي خلصت", "مش ناقص شي، تم", "خلصته، وبتابع لو في تعديل"} {
+		if extract.LooksUnfinished(done) {
+			t.Errorf("%q must not read as unfinished", done)
+		}
+	}
+	for _, open := range []string{"باقي جزء صغير", "بتابع ان شاء الله بكرة", "ناقص التوقيع"} {
+		if !extract.LooksUnfinished(open) {
+			t.Errorf("%q must read as unfinished", open)
+		}
 	}
 }

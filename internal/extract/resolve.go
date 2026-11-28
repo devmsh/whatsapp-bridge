@@ -44,14 +44,7 @@ func ResolveOwner(v Verified, roster []RosterPerson) (jid string, src OwnerSourc
 	// who must do the work: in "خلصي RevXai بالتنسيق مع @Alaa" the owner is
 	// the person spoken to, not Alaa. Partners never become the owner.
 	partners := PartnerMentions(line)
-	isPartner := func(j string) bool {
-		for _, p := range partners {
-			if sameParty(p, j) {
-				return true
-			}
-		}
-		return false
-	}
+	isPartner := func(j string) bool { return inParty(partners, j) }
 	doers := make([]string, 0, len(line.Mentions))
 	for _, m := range line.Mentions {
 		if !isPartner(m) {
@@ -84,9 +77,9 @@ func ResolveOwner(v Verified, roster []RosterPerson) (jid string, src OwnerSourc
 		}
 	}
 
-	// 2b. Somebody answered the request with a yes ("ان شاء الله", "تمام"):
-	// a reply to it, or a short yes just after it. That person took the work.
-	if jid := acceptedBy(v, isPartner); jid != "" {
+	// 2b. Somebody replied to the request with a yes ("ان شاء الله",
+	// "تمام"). That person took the work.
+	if jid := repliedYes(v, isPartner); jid != "" {
 		return jid, OwnerFromAnswer
 	}
 
@@ -99,6 +92,12 @@ func ResolveOwner(v Verified, roster []RosterPerson) (jid string, src OwnerSourc
 		return p.JID, OwnerFromName
 	}
 
+	// 4b. No reply, but the first line by someone else just after the request
+	// is a short yes. Weaker than the model's named owner, so it comes after.
+	if jid := quickYes(v, isPartner); jid != "" {
+		return jid, OwnerFromAnswer
+	}
+
 	// 5. Somebody volunteering owns it themselves.
 	if looksLikeCommitment(text) && line.SenderJID != "" {
 		return line.SenderJID, OwnerFromSelf
@@ -107,57 +106,91 @@ func ResolveOwner(v Verified, roster []RosterPerson) (jid string, src OwnerSourc
 	return "", OwnerUnknown
 }
 
-// acceptWords are short yeses that take on the work just asked.
+// acceptWords are short yeses that take on the work just asked. Matched as
+// whole words. "will do" is not here: "will" is a not-done word.
 var acceptWords = []string{
 	"ان شاء الله", "إن شاء الله", "انشالله", "انشاء الله", "تمام", "حاضر", "ابشر",
 	"أبشر", "من عيوني", "اوكي", "اوك", "طيب", "اكيد", "أكيد", "ok", "okay", "sure",
-	"on it", "will do", "noted",
+	"on it", "noted",
 }
 
-// acceptedBy finds who said yes to the request, in the lines after it: a
-// reply to the request from someone else, or else the first line by someone
-// else within three minutes when it is a short yes. A partner is skipped.
-func acceptedBy(v Verified, isPartner func(string) bool) string {
+// inParty says jid is one of the people in list, in any id form.
+func inParty(list []string, jid string) bool {
+	for _, p := range list {
+		if sameParty(p, jid) {
+			return true
+		}
+	}
+	return false
+}
+
+// answerFrom says line l is by somebody other than the person who asked.
+func answerFrom(req, l Line) bool {
+	return l.SenderJID != "" && !sameParty(l.SenderJID, req.SenderJID) && !(l.FromMe && req.FromMe)
+}
+
+// repliedYes finds a reply to the request, from someone else, that is a
+// short yes. A partner is skipped.
+func repliedYes(v Verified, isPartner func(string) bool) string {
 	req := v.Line
 	if req.MessageID == "" {
 		return ""
 	}
-	after, seenOther := false, false
+	for _, l := range v.chunkLines {
+		if l.ReplyTo == req.MessageID && answerFrom(req, l) && !isPartner(l.SenderJID) && isShortYes(l.Text) {
+			return l.SenderJID
+		}
+	}
+	return ""
+}
+
+// quickYes finds a short yes with no reply: only the FIRST line by someone
+// else after the request, within three minutes. A partner is skipped.
+func quickYes(v Verified, isPartner func(string) bool) string {
+	req := v.Line
+	if req.MessageID == "" {
+		return ""
+	}
+	after := false
 	for _, l := range v.chunkLines {
 		if l.MessageID == req.MessageID {
 			after = true
 			continue
 		}
-		if !after {
+		if !after || !answerFrom(req, l) {
 			continue
 		}
-		if l.SenderJID == "" || sameParty(l.SenderJID, req.SenderJID) || (l.FromMe && req.FromMe) {
-			continue
-		}
-		if l.ReplyTo == req.MessageID {
-			if !isPartner(l.SenderJID) && isShortYes(l.Text) {
-				return l.SenderJID
-			}
-			continue
-		}
-		// Only the first line by someone else counts as a yes with no reply.
-		if !seenOther && l.ReplyTo == "" && l.TS-req.TS <= 180 &&
-			!isPartner(l.SenderJID) && isShortYes(l.Text) {
+		if l.ReplyTo == "" && l.TS-req.TS <= 180 && !isPartner(l.SenderJID) && isShortYes(l.Text) {
 			return l.SenderJID
 		}
-		seenOther = true
+		return ""
 	}
 	return ""
 }
 
-// isShortYes says a line is only a yes, in at most four words.
+// isShortYes says a line is only a yes, in at most four words, with no
+// negation ("مش تمام", "not sure").
 func isShortYes(raw string) bool {
 	t := normalise(raw)
-	if t == "" || strings.ContainsAny(t, "?؟") || len(strings.Fields(t)) > 4 {
+	if t == "" || strings.ContainsAny(t, "?؟") {
 		return false
 	}
+	words := strings.FieldsFunc(t, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\'')
+	})
+	if len(words) == 0 || len(words) > 4 {
+		return false
+	}
+	for _, w := range words {
+		for _, n := range notDoneWords {
+			if w == n {
+				return false
+			}
+		}
+	}
+	joined := " " + strings.Join(words, " ") + " "
 	for _, w := range acceptWords {
-		if strings.Contains(t, w) {
+		if strings.Contains(joined, " "+normalise(w)+" ") {
 			return true
 		}
 	}
@@ -208,9 +241,38 @@ func PartnerMentions(l Line) []string {
 		return l.Partners
 	}
 	out := []string{}
+	var missing []string
 	for _, m := range l.Mentions {
-		if MentionIsPartner(l.Text, "@"+partyDigits(m)) {
+		tok := "@" + partyDigits(m)
+		switch {
+		case !strings.Contains(l.Text, tok):
+			missing = append(missing, m)
+		case MentionIsPartner(l.Text, tok):
 			out = append(out, m)
+		}
+	}
+	// A mention stored in phone form while the text holds its LID digits:
+	// with one such mention and one "@<digits>" token the text does not
+	// explain, they are the same person.
+	if len(missing) == 1 {
+		var extra []string
+		for _, f := range strings.Fields(l.Text) {
+			tok := strings.TrimRightFunc(f, func(r rune) bool { return r < '0' || r > '9' })
+			if len(tok) < 6 || tok[0] != '@' {
+				continue
+			}
+			known := false
+			for _, m := range l.Mentions {
+				if tok == "@"+partyDigits(m) {
+					known = true
+				}
+			}
+			if !known {
+				extra = append(extra, tok)
+			}
+		}
+		if len(extra) == 1 && MentionIsPartner(l.Text, extra[0]) {
+			out = append(out, missing[0])
 		}
 	}
 	return out
@@ -232,11 +294,28 @@ var followPhrases = []string{
 	"will follow up with you", "will follow up with him", "will follow up with her",
 }
 
+// typedPerson says the first one or two words of rest name a person of the
+// roster who is not me.
+func typedPerson(rest string, me Self, roster []RosterPerson) bool {
+	words := strings.FieldsFunc(rest, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r))
+	})
+	for n := 2; n >= 1; n-- {
+		if len(words) < n {
+			continue
+		}
+		if p := matchRoster(strings.Join(words[:n], " "), roster); p != nil && !me.Is(p.JID) {
+			return true
+		}
+	}
+	return false
+}
+
 // HandedOff says my request also names someone else to coordinate or follow
 // up with the doer. Then the follow-up is theirs, not mine, and the request
 // is not kept as asked_by_me. "بالتنسيق معي" (with me) does not match: the
 // phrases need a space after "مع". "بالتنسيق مع @me" does not count either.
-func HandedOff(l Line, me Self) bool {
+func HandedOff(l Line, me Self, roster []RosterPerson) bool {
 	clauses := strings.FieldsFunc(normalise(l.Text), func(r rune) bool {
 		return strings.ContainsRune(".،,؛;!?؟\n", r)
 	})
@@ -257,7 +336,12 @@ func HandedOff(l Line, me Self) bool {
 			}
 			rest := strings.TrimSpace(padded[i+1+len(p):])
 			if !strings.HasPrefix(rest, "@") {
-				return true // a name typed out
+				// A typed word counts only when it is a person in the chat:
+				// "بالتنسيق مع العميل / المحاسب / الفريق" names no one.
+				if typedPerson(rest, me, roster) {
+					return true
+				}
+				continue
 			}
 			// "بالتنسيق مع @someone": that someone must not be me.
 			for _, m := range PartnerMentions(l) {

@@ -361,7 +361,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					drop(base, q, RejectNotMine)
 					continue
 				}
-				if dir == DirAskedByMe && HandedOff(v.Line, me) {
+				if dir == DirAskedByMe && HandedOff(v.Line, me, people) {
 					// "خلصيها بالتنسيق مع @X": X follows up, not me. Not a
 					// reminder for me.
 					drop(base, q, RejectHandedOff)
@@ -678,18 +678,38 @@ var unfinishedPhrases = []string{
 	"first draft", "in progress",
 }
 
+// negationWords, just before an unfinished word, turn it around.
+var negationWords = map[string]bool{
+	"ما": true, "مش": true, "مو": true, "لا": true, "مافي": true, "no": true, "not": true, "nothing": true,
+}
+
+// conditionWords, just after "بتابع", make it a follow-up only if needed.
+var conditionWords = map[string]bool{
+	// Not "ان": "بتابع ان شاء الله" is a real "later".
+	"لو": true, "اذا": true, "إذا": true, "if": true,
+}
+
 // LooksUnfinished says a message also says the work is not finished yet,
 // failed, or will be done later.
 func LooksUnfinished(raw string) bool {
 	words := strings.FieldsFunc(normalise(raw), func(r rune) bool {
 		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\'')
 	})
-	for _, w := range words {
+	for i, w := range words {
 		x := strings.TrimPrefix(strings.TrimPrefix(w, "و"), "ف")
 		for _, u := range unfinishedWords {
-			if w == u || x == u {
-				return true
+			if w != u && x != u {
+				continue
 			}
+			// "ما باقي شي", "مش ناقص شي": nothing left.
+			if i > 0 && negationWords[words[i-1]] {
+				continue
+			}
+			// "وبتابع لو في تعديل": a follow-up only if needed.
+			if i+1 < len(words) && conditionWords[words[i+1]] {
+				continue
+			}
+			return true
 		}
 	}
 	joined := " " + strings.Join(words, " ") + " "
