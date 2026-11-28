@@ -8,6 +8,7 @@ import { senderColor } from './colors'
 import { MessageBubble } from './MessageBubble'
 import { ChatCircles } from './ChatCircles'
 import { ChatCircleChip, useChatCirclesInfo } from './circles/CircleLinks'
+import { useChatCircles } from './circles/CirclePicker'
 import { TagChips, TagEditor } from './Tags'
 import { ExtractionsModal } from './Extractions'
 import { ProfileCard } from './ProfileCard'
@@ -851,9 +852,34 @@ export function MessageThread({
   // chat (read live from the same localStorage queue Composer writes to).
   // Click opens the management popover with Cancel / Send-now per row.
   const scheduledForChat = useScheduledMessages().forJID(jid)
-  // The chat's circles for the chip next to the name. Bumped after an edit.
+  // The chat's circles for the chip under the name. Bumped after an edit.
+  // Both also reload when `circles` changes (an edit somewhere else).
   const [circleInfoVersion, setCircleInfoVersion] = useState(0)
-  const circleInfo = useChatCirclesInfo(jid, circleInfoVersion)
+  const circleInfo = useChatCirclesInfo(jid, circleInfoVersion, circles)
+  // One picker state for both "Edit circles" triggers (under the name and in
+  // the ⋮ menu), so they always show the same ticks.
+  const circleState = useChatCircles(
+    jid,
+    () => {
+      setCircleInfoVersion((v) => v + 1)
+      onCirclesChanged()
+    },
+    circles,
+  )
+  // A DM can be in circles through groups, with no stored link. The picker
+  // shows those ticked and greyed, so it matches the chip.
+  const computedCircles = useMemo(() => {
+    const m = new Map<number, string>()
+    if (!circleInfo || circleInfo.kind !== 'dm') return m
+    for (const id of circleInfo.circle_ids) {
+      m.set(id, 'In this circle through its groups. Not added by you.')
+    }
+    return m
+  }, [circleInfo])
+  const circleNote =
+    circleInfo?.shared && circleInfo.circle_ids.length > 0
+      ? `This person is in ${circleInfo.circle_ids.length} circles through groups, so the chat is shared.`
+      : undefined
   const [showScheduledPopover, setShowScheduledPopover] = useState(false)
 
   return (
@@ -887,26 +913,26 @@ export function MessageThread({
               info modal (cycle 38); for DMs it opens the existing
               Dashboard (which also opens from the avatar — a wider tap
               target for the same destination). */}
-          {/* Name, then the circle chip (a link to the circle home) and a
-              separate small "Edit circles" action. */}
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              onClick={() => (group ? setGroupInfoOpen(true) : setContactInfoOpen(true))}
-              dir="auto"
-              title={group ? 'Group members + admins' : 'Contact info'}
-              className="block min-w-0 truncate text-start text-sm font-semibold transition hover:opacity-80"
-            >
-              {title}
-            </button>
+          <button
+            onClick={() => (group ? setGroupInfoOpen(true) : setContactInfoOpen(true))}
+            dir="auto"
+            title={group ? 'Group members + admins' : 'Contact info'}
+            className="block w-full truncate text-start text-sm font-semibold transition hover:opacity-80"
+          >
+            {title}
+          </button>
+          {/* Its own line under the name (like the mockup), so a long name
+              and the chip never push each other out: the circle chip (a link
+              to the circle home) and a separate small "Edit circles". */}
+          <div className="relative flex min-w-0 items-center gap-1.5 py-0.5">
             <ChatCircleChip info={circleInfo} circles={circles} />
             <ChatCircles
               jid={jid}
               circles={circles}
+              state={circleState}
+              computed={computedCircles}
+              note={circleNote}
               variant="link"
-              onChanged={() => {
-                setCircleInfoVersion((v) => v + 1)
-                onCirclesChanged()
-              }}
             />
           </div>
           <div className="flex items-center gap-1.5 truncate text-xs">
@@ -1212,10 +1238,9 @@ export function MessageThread({
               <ChatCircles
                 jid={jid}
                 circles={circles}
-                onChanged={() => {
-                  setCircleInfoVersion((v) => v + 1)
-                  onCirclesChanged()
-                }}
+                state={circleState}
+                computed={computedCircles}
+                note={circleNote}
               />
             </div>
           }

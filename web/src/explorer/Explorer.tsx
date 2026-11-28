@@ -466,7 +466,11 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
       showNewsletters || showShortcuts || showCompose || dndOpen ||
       showProfiling || showBriefing || showStarred || showQuickReplies ||
       showWorkingHours || showUnlock || recoOpen ||
-      hideTarget !== null || unlockPrompt !== null || selectedTask !== null
+      hideTarget !== null || unlockPrompt !== null ||
+      // The task panel is hidden while a circle page is on screen (a circle
+      // link opens the page and keeps the task for Back), so it is not an
+      // open overlay then.
+      (selectedTask !== null && focusCircleId == null)
     // Focus Mode is not an overlay here. Its own Escape steps stand aside
     // while hidden chats are unlocked, so the first Escape relocks. The
     // relock goes to the normal list, which also closes Focus.
@@ -496,7 +500,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     showSettings, showPrivacy, showSelfProfile, showNewsletters,
     showShortcuts, showCompose, dndOpen, showProfiling, showBriefing,
     showStarred, showQuickReplies, showWorkingHours, showUnlock, recoOpen,
-    hideTarget, unlockPrompt, selectedTask,
+    hideTarget, unlockPrompt, selectedTask, focusCircleId,
   ])
 
   // Deep links into a chat, from two sources:
@@ -530,12 +534,16 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
 
   // Tell the macOS shell which chat is on screen so it can suppress banners
   // for the thread the user is already reading.
+  // While a circle page is open, FocusMode reports its own chat (the side
+  // panel), even when `selected` is still set (a circle link keeps it for
+  // Back). When the page closes, this runs again and reports `selected`.
   useEffect(() => {
+    if (focusCircleId != null) return
     ;(window as any).webkit?.messageHandlers?.app?.postMessage({
       type: 'visible-chat',
       jid: selected,
     })
-  }, [selected])
+  }, [selected, focusCircleId])
 
   // Called by ChatUnlockModal once Touch ID succeeded and a per-chat token
   // was stored. We fetch the chat row (now authorised by the new token via
@@ -766,7 +774,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const notifications = useDesktopNotifications({
     chats,
     nameMap,
-    selectedJid: selected,
+    // The chat behind a circle page is not on screen: notify for it.
+    selectedJid: focusCircleId != null ? null : selected,
     onOpenChat: openChat,
   })
   // Stash fire() in a ref so the SSE useEffect (which subscribes once on

@@ -108,7 +108,7 @@ export function TaskCircles({
           onClick={() => setPicking((p) => !p)}
           aria-expanded={picking}
           aria-haspopup="dialog"
-          className="rounded px-1 text-xs text-emerald-400 hover:text-emerald-300 hover:underline"
+          className="rounded px-1 text-xs text-emerald-600 hover:text-emerald-700 hover:underline"
         >
           Pin to circle
         </button>

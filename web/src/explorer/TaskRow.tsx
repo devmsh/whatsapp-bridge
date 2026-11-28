@@ -165,7 +165,9 @@ export function TaskRow({
         tabIndex={0}
         onClick={onOpen}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') onOpen()
+          // Only Enter on the row itself: Enter on a button inside it (done,
+          // circle chip, actions) must not also open the task.
+          if (e.key === 'Enter' && e.target === e.currentTarget) onOpen()
         }}
         className="flex cursor-pointer items-start gap-2.5 p-2.5 @2xl:px-3"
       >

@@ -1040,7 +1040,7 @@ export function MeetingsView({
               <button
                 onClick={() => (onOpenCircle ?? openCircle)(circleId)}
                 title="Open this circle"
-                className="shrink-0 text-xs text-emerald-400 hover:text-emerald-300 hover:underline"
+                className="shrink-0 text-xs text-emerald-600 hover:text-emerald-700 hover:underline"
               >
                 Open ›
               </button>

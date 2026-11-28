@@ -8,7 +8,9 @@ import { descendantIds } from '../circleTree'
 // circle; changing membership is always a separate "Edit circles" action.
 
 // openCircle opens a circle home. It is a user action, so it adds a history
-// entry (Back returns to where you were).
+// entry (Back returns to where you were). It keeps the open chat and task:
+// Explorer hides them while the circle page is on screen (Escape and the mac
+// shell treat them as closed) and shows them again on Back.
 export function openCircle(id: number) {
   navigate({ kind: 'circle', id, tab: 'home' })
 }
@@ -51,8 +53,13 @@ export function CircleChipLink({
         onOpen?.()
         go(circle.id)
       }}
+      // The chip can sit inside a row that opens on Enter (TaskRow). Keep the
+      // key here, so Enter opens only the circle.
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+      }}
       title={title || `Open ${circle.name}`}
-      className="inline-flex max-w-[14rem] shrink-0 items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-950 px-2 py-[1px] text-xs text-neutral-200 transition hover:border-emerald-500 hover:text-emerald-300"
+      className="inline-flex min-w-0 max-w-[14rem] items-center gap-1.5 rounded-full border border-neutral-700 bg-neutral-950 px-2 py-[1px] text-xs text-neutral-200 transition hover:border-emerald-500 hover:text-emerald-300"
     >
       <span
         aria-hidden="true"
@@ -69,21 +76,33 @@ export function CircleChipLink({
 }
 
 // useChatCirclesInfo loads the circles of one chat (and if a DM is shared).
-// `version` reloads it after an edit.
-export function useChatCirclesInfo(jid: string, version: number) {
+// `version` reloads it after an edit here. `reloadKey` reloads it after an
+// edit somewhere else (pass the circles list: it changes after every circle
+// edit, merge or unlock). Only a new chat clears it first, so a reload does
+// not make the chip flicker.
+export function useChatCirclesInfo(jid: string, version: number, reloadKey?: unknown) {
   const [info, setInfo] = useState<ChatCirclesInfo | null>(null)
+  const lastJid = useRef(jid)
   useEffect(() => {
     let cancel = false
-    setInfo(null)
+    if (lastJid.current !== jid) {
+      lastJid.current = jid
+      setInfo(null)
+    }
     api
       .chatCirclesInfo(jid)
-      .then((i) => !cancel && setInfo(i))
-      .catch(() => !cancel && setInfo(null))
+      // An older bridge answers this path with a plain chat row (no
+      // circle_ids): show no chip then.
+      .then((i) => !cancel && setInfo(Array.isArray(i?.circle_ids) ? i : null))
+      .catch(() => {
+        /* keep the last info */
+      })
     return () => {
       cancel = true
     }
-  }, [jid, version])
-  return info
+  }, [jid, version, reloadKey])
+  // Never show the circles of the chat you just left.
+  return info && info.jid === jid ? info : null
 }
 
 // ChatCircleChip is the circle chip next to the chat name.
@@ -120,7 +139,7 @@ export function ChatCircleChip({ info, circles }: { info: ChatCirclesInfo | null
             close()
           }
         }}
-        className="absolute start-0 top-7 z-20 flex max-h-72 w-64 flex-col overflow-y-auto rounded-lg border border-neutral-700 bg-neutral-950 p-1 shadow-xl"
+        className="absolute start-0 top-7 z-20 flex max-h-72 w-64 max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-lg border border-neutral-700 bg-neutral-950 p-1 shadow-xl"
       >
         {info.shared && (
           <p className="px-2 pb-1 pt-1 text-[11.5px] text-neutral-400">
@@ -170,7 +189,7 @@ export function ChatCircleChip({ info, circles }: { info: ChatCirclesInfo | null
   )
 
   return (
-    <span className="relative flex shrink-0 items-center gap-1">
+    <span className="relative flex min-w-0 items-center gap-1">
       {!info.shared && <CircleChipLink circle={mine[0]} />}
       {(info.shared || mine.length > 1) && more}
       {list}

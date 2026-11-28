@@ -275,7 +275,7 @@ export function TasksView({
               <button
                 onClick={() => openCircle(circle.id)}
                 title={`Open the ${circle.name} circle`}
-                className="shrink-0 rounded-md px-2 py-1 text-[12.5px] font-medium text-emerald-400 hover:bg-neutral-900 hover:text-emerald-300"
+                className="shrink-0 rounded-md px-2 py-1 text-[12.5px] font-medium text-emerald-600 hover:bg-neutral-900 hover:text-emerald-700"
               >
                 Open circle ›
               </button>

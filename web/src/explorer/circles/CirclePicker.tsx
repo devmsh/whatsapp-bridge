@@ -1,19 +1,26 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, type Circle, type MemberType } from '../../api'
 import { isGroup } from '../format'
 import { CircleTree } from './CircleTree'
 
 // useChatCircles loads which circles hold a chat (a group or a person) and
 // adds or removes it. Both the chat menu and the chat list use it.
-export function useChatCircles(jid: string, onChanged?: () => void) {
+// `reloadKey` reloads the ticks when circles change somewhere else (pass the
+// circles list). Only a new chat clears the ticks first, so a reload does not
+// flicker.
+export function useChatCircles(jid: string, onChanged?: () => void, reloadKey?: unknown) {
   const type: MemberType = isGroup(jid) ? 'group' : 'contact'
   const [ids, setIds] = useState<Set<number> | null>(null)
   const [busy, setBusy] = useState<Set<number>>(new Set())
   const [error, setError] = useState('')
+  const lastJid = useRef(jid)
 
   useEffect(() => {
     let cancel = false
-    setIds(null)
+    if (lastJid.current !== jid) {
+      lastJid.current = jid
+      setIds(null)
+    }
     api
       .circlesForMember(type, jid)
       .then((cs) => !cancel && setIds(new Set((cs || []).map((c) => c.id))))
@@ -21,7 +28,7 @@ export function useChatCircles(jid: string, onChanged?: () => void) {
     return () => {
       cancel = true
     }
-  }, [jid, type])
+  }, [jid, type, reloadKey])
 
   async function toggle(id: number) {
     if (!ids || busy.has(id)) return
@@ -57,18 +64,34 @@ export function useChatCircles(jid: string, onChanged?: () => void) {
 // it out.
 // The caller owns the state (useChatCircles), so a trigger button can show
 // the same circles.
+// `computed` are circles the chat is in without a stored link (a person who
+// is in a circle through its groups). They show ticked and greyed, with the
+// reason, so the picker matches the circle chip.
 export function CirclePicker({
   circles,
   state,
   onClose,
   autoFocus = true,
+  computed,
 }: {
   circles: Circle[]
   state: ReturnType<typeof useChatCircles>
   onClose?: () => void
   autoFocus?: boolean
+  computed?: Map<number, string>
 }) {
   const { ids, busy, error, toggle } = state
+  let checked = ids
+  let disabled: Map<number, string> | undefined
+  if (ids && computed && computed.size > 0) {
+    checked = new Set(ids)
+    disabled = new Map()
+    for (const [id, why] of computed) {
+      if (ids.has(id)) continue
+      checked.add(id)
+      disabled.set(id, why)
+    }
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {ids === null ? (
@@ -77,8 +100,9 @@ export function CirclePicker({
         <CircleTree
           circles={circles}
           mode="pick"
-          checked={ids}
+          checked={checked ?? undefined}
           busy={busy}
+          disabled={disabled}
           onSelect={toggle}
           onEscape={onClose}
           autoFocus={autoFocus}
