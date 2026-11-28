@@ -206,7 +206,7 @@ func (s *Server) handleCircleInfo(ctx context.Context, req mcp.CallToolRequest) 
 }
 
 func (s *Server) handleListCircles(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	rows, err := s.db.Query(`SELECT id, name, keywords FROM circles ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT id, name, keywords FROM circles WHERE archived_at = 0 ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return mcp.NewToolResultError("query failed"), nil
 	}

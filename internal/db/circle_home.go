@@ -1,6 +1,7 @@
 package db
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -190,7 +191,16 @@ func (s *Store) CircleHome(id int64, opt HomeOptions) (*CircleHome, error) {
 	}
 
 	h := &CircleHome{Circle: c, Subs: opt.Subs, Breadcrumb: []HomeRef{}, Children: []HomeChild{}}
-	for _, pid := range m.Path(id) {
+	path := m.Path(id)
+	if m.Archived(id) {
+		// The graph drops an archived circle's links, so the path is built
+		// from the parent it still has in the table.
+		path = []int64{id}
+		if ps := s.parentCircles(id); len(ps) > 0 {
+			path = append(m.Path(slices.Min(ps)), id)
+		}
+	}
+	for _, pid := range path {
 		pc := m.Circles[pid]
 		h.Breadcrumb = append(h.Breadcrumb, HomeRef{ID: pid, Name: pc.Name, Color: pc.Color})
 	}

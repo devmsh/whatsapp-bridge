@@ -185,3 +185,32 @@ func TestPromptNamesCandidates(t *testing.T) {
 		}
 	}
 }
+
+// An archived circle takes no new task: not by the group rule, not by the
+// person rule, and it is not a classifier candidate.
+func TestArchivedCircleTakesNoTask(t *testing.T) {
+	f := setup(t)
+	if _, err := f.st.ArchiveCircle(f.a.ID); err != nil {
+		t.Fatal(err)
+	}
+	cls := &fakeCls{}
+	id := task(t, f.st, "ga@g.us")
+	d, _ := circlecls.Tag(context.Background(), f.st, cls, id)
+	if d.Rule == circlecls.RuleChat || links(f.st, id)[f.a.ID] != "" {
+		t.Fatalf("group rule used an archived circle: rule %s links %v", d.Rule, links(f.st, id))
+	}
+	if len(cls.calls) != 1 {
+		t.Fatalf("classifier calls %d", len(cls.calls))
+	}
+	for _, c := range cls.calls[0].Candidates {
+		if c.ID == f.a.ID {
+			t.Fatal("archived circle offered to the classifier")
+		}
+	}
+	// solo was fully in Alpha only: now in no circle.
+	id2 := task(t, f.st, solo)
+	d2, _ := circlecls.Tag(context.Background(), f.st, &fakeCls{}, id2)
+	if d2.Rule == circlecls.RulePerson {
+		t.Fatalf("person rule used an archived circle: %+v", d2)
+	}
+}

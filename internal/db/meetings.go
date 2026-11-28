@@ -781,7 +781,7 @@ func (s *Store) scoreMeetingCircles(meetingID int64) ([]int64, error) {
 	}
 
 	text := wordKey(title + " " + purpose)
-	rows, err := s.DB.Query(`SELECT id, name, keywords FROM circles`)
+	rows, err := s.DB.Query(`SELECT id, name, keywords FROM circles WHERE archived_at = 0`)
 	if err != nil {
 		return nil, err
 	}
@@ -848,8 +848,10 @@ func (s *Store) memberCircles(memberType string, refs []string) []int64 {
 	seen := map[int64]bool{}
 	out := []int64{}
 	for _, ref := range refs {
-		rows, err := s.DB.Query(`SELECT circle_id FROM circle_members
-			WHERE member_type = ? AND member_ref = ?`, memberType, ref)
+		// Archived circles are left out: they win no new meeting.
+		rows, err := s.DB.Query(`SELECT m.circle_id FROM circle_members m
+			JOIN circles c ON c.id = m.circle_id AND c.archived_at = 0
+			WHERE m.member_type = ? AND m.member_ref = ?`, memberType, ref)
 		if err != nil {
 			continue
 		}

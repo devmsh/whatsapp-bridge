@@ -28,6 +28,7 @@ import { RemindDraft } from '../RemindDraft'
 import { ChatAvatar } from '../ChatAvatar'
 import { clockTime } from '../format'
 import { KIND_BADGE, MAYBE_BADGE, RED_BADGE, dmFor, isMine, isOpen, isOverdue, personOf, requestedAt, shortDate } from '../taskUtil'
+import { ArchiveBanner } from './ArchiveBanner'
 import { CirclePeople } from './CirclePeople'
 import { CircleSettingsTab, splitNotes } from './CircleSettingsTab'
 import { AddMembers } from './AddMembers'
@@ -803,26 +804,20 @@ export function CircleHome({
         </label>
       )}
 
-      {home.stale && !staleHidden && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
-          <span className="min-w-0 flex-1 text-neutral-200">
-            <b>No activity in 30 days.</b> No new messages, tasks or meetings. Keep it, or merge or delete it in Settings.
-          </span>
-          <button
-            onClick={() => {
-              writeKept(circleId)
-              setStaleHidden(true)
-            }}
-            title="We ask again in 30 days"
-            className="rounded-md border border-neutral-700 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-900"
-          >
-            Keep it
-          </button>
-          <button onClick={() => setTab('settings')} className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500">
-            Open settings
-          </button>
-        </div>
-      )}
+      <ArchiveBanner
+        circle={circle}
+        circles={circles}
+        stale={home.stale && !staleHidden}
+        onKeep={() => {
+          writeKept(circleId)
+          setStaleHidden(true)
+        }}
+        onOpenSettings={() => setTab('settings')}
+        onChanged={() => {
+          onCirclesChanged()
+          reload()
+        }}
+      />
 
       {sectionTitle('Needs you', home.needs_you.length)}
       {settleErr && <div className="mb-2 rounded-md bg-red-500/15 px-3 py-1.5 text-xs text-red-500">{settleErr}</div>}

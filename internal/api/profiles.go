@@ -198,7 +198,7 @@ func (m *ProfileManager) EnqueueStale() {
 	store.StubEmptyProfiles(stubs)
 
 	// Circles summarize from their members, so always queue stale/missing ones.
-	if circles, err := store.ListCircles(); err == nil {
+	if circles, err := store.ListActiveCircles(); err == nil {
 		for _, c := range circles {
 			ref := strconv.FormatInt(c.ID, 10)
 			p := existing["circle:"+ref]

@@ -158,7 +158,7 @@ func (e *Engine) Uncovered(ownPhone string) ([]UncoveredChat, error) {
 
 	// Circles, from their direct members only, so the most specific circle
 	// wins over a big parent that holds everything.
-	circles, _ := e.s.ListCircles()
+	circles, _ := e.s.ListActiveCircles()
 	profiles := map[int64]*circleProfile{}
 	order := []int64{}
 	for _, c := range circles {

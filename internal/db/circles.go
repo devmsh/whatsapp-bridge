@@ -27,6 +27,7 @@ type Circle struct {
 	Keywords    []string `json:"keywords"` // saved terms that keep suggesting matching members
 	CreatedAt   int64    `json:"created_at"`
 	UpdatedAt   int64    `json:"updated_at"`
+	ArchivedAt  int64    `json:"archived_at"`          // 0 = active
 	MemberCount int      `json:"member_count"`         // computed
 	ParentIDs   []int64  `json:"parent_ids,omitempty"` // computed: direct parents (nested-in)
 }
@@ -70,7 +71,7 @@ type CircleMember struct {
 // ListCircles returns all circles with their direct member counts and the
 // list of direct parent circle ids (so the UI can render a tree).
 func (s *Store) ListCircles() ([]Circle, error) {
-	rows, err := s.DB.Query(`SELECT c.id, c.name, c.color, c.notes, c.keywords, c.created_at, c.updated_at,
+	rows, err := s.DB.Query(`SELECT c.id, c.name, c.color, c.notes, c.keywords, c.created_at, c.updated_at, c.archived_at,
 		(SELECT COUNT(*) FROM circle_members m WHERE m.circle_id = c.id) AS cnt
 		FROM circles c ORDER BY c.name COLLATE NOCASE`)
 	if err != nil {
@@ -81,7 +82,7 @@ func (s *Store) ListCircles() ([]Circle, error) {
 	for rows.Next() {
 		var c Circle
 		var kw string
-		if err := rows.Scan(&c.ID, &c.Name, &c.Color, &c.Notes, &kw, &c.CreatedAt, &c.UpdatedAt, &c.MemberCount); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Color, &c.Notes, &kw, &c.CreatedAt, &c.UpdatedAt, &c.ArchivedAt, &c.MemberCount); err != nil {
 			return out, err
 		}
 		c.Keywords = parseKeywords(kw)
@@ -116,10 +117,10 @@ func (s *Store) ListCircles() ([]Circle, error) {
 func (s *Store) GetCircle(id int64) (*Circle, error) {
 	c := &Circle{}
 	var kw string
-	err := s.DB.QueryRow(`SELECT c.id, c.name, c.color, c.notes, c.keywords, c.created_at, c.updated_at,
+	err := s.DB.QueryRow(`SELECT c.id, c.name, c.color, c.notes, c.keywords, c.created_at, c.updated_at, c.archived_at,
 		(SELECT COUNT(*) FROM circle_members m WHERE m.circle_id = c.id) AS cnt
 		FROM circles c WHERE c.id = ?`, id).
-		Scan(&c.ID, &c.Name, &c.Color, &c.Notes, &kw, &c.CreatedAt, &c.UpdatedAt, &c.MemberCount)
+		Scan(&c.ID, &c.Name, &c.Color, &c.Notes, &kw, &c.CreatedAt, &c.UpdatedAt, &c.ArchivedAt, &c.MemberCount)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

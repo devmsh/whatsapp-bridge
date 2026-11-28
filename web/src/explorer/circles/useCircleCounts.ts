@@ -37,6 +37,7 @@ export function useCircleCounts(circles: Circle[], enabled: boolean, version = 0
   const askIds = useMemo(() => {
     const ids: number[] = []
     for (const c of circles) {
+      if (c.archived_at) continue // archived circles are left out of counts
       const top = !c.parent_ids || c.parent_ids.length === 0
       if (top || (c.child_circles?.length ?? 0) > 0) ids.push(c.id)
     }

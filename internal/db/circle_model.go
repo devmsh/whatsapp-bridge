@@ -52,14 +52,14 @@ type CircleGraph struct {
 // LoadCircleGraph reads every circle and every nesting link.
 func (s *Store) LoadCircleGraph() (*CircleGraph, error) {
 	g := &CircleGraph{Parents: map[int64][]int64{}, Children: map[int64][]int64{}, Circles: map[int64]Circle{}}
-	rows, err := s.DB.Query(`SELECT id, name, color, notes, keywords, created_at, updated_at FROM circles`)
+	rows, err := s.DB.Query(`SELECT id, name, color, notes, keywords, created_at, updated_at, archived_at FROM circles`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var c Circle
 		var kw string
-		if rows.Scan(&c.ID, &c.Name, &c.Color, &c.Notes, &kw, &c.CreatedAt, &c.UpdatedAt) == nil {
+		if rows.Scan(&c.ID, &c.Name, &c.Color, &c.Notes, &kw, &c.CreatedAt, &c.UpdatedAt, &c.ArchivedAt) == nil {
 			c.Keywords = parseKeywords(kw)
 			g.Circles[c.ID] = c
 		}
@@ -80,6 +80,11 @@ func (s *Store) LoadCircleGraph() (*CircleGraph, error) {
 		if err != nil {
 			continue
 		}
+		// An archived circle stands alone: its link to a parent stays in the
+		// table (so Restore puts it back), but nothing rolls up through it.
+		if g.Archived(cid) || g.Archived(pid) {
+			continue
+		}
 		g.Parents[cid] = append(g.Parents[cid], pid)
 		g.Children[pid] = append(g.Children[pid], cid)
 	}
@@ -90,6 +95,12 @@ func (s *Store) LoadCircleGraph() (*CircleGraph, error) {
 		sort.Slice(g.Children[k], func(i, j int) bool { return g.Children[k][i] < g.Children[k][j] })
 	}
 	return g, rows.Err()
+}
+
+// Archived reports whether the circle is archived.
+func (g *CircleGraph) Archived(id int64) bool {
+	c, ok := g.Circles[id]
+	return ok && c.ArchivedAt > 0
 }
 
 // Subtree returns the circle and every circle under it. Loop-safe. With
@@ -386,6 +397,9 @@ func (s *Store) LoadCircleModel() (*CircleModel, error) {
 	}
 	computed := map[string][]int64{}
 	for cid, gs := range groups {
+		if g.Archived(cid) {
+			continue // an archived circle claims no one
+		}
 		for _, gj := range gs {
 			for _, k := range members[gj] {
 				computed[k] = append(computed[k], cid)
@@ -402,7 +416,7 @@ func (s *Store) LoadCircleModel() (*CircleModel, error) {
 	for rows.Next() {
 		var cid int64
 		var ref string
-		if rows.Scan(&cid, &ref) != nil || me.Is(ref) {
+		if rows.Scan(&cid, &ref) != nil || me.Is(ref) || g.Archived(cid) {
 			continue
 		}
 		p := person(ref)

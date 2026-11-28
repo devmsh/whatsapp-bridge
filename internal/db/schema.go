@@ -280,7 +280,8 @@ CREATE TABLE IF NOT EXISTS circles (
     notes      TEXT    NOT NULL DEFAULT '',
     keywords   TEXT    NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL DEFAULT 0,
-    updated_at INTEGER NOT NULL DEFAULT 0
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    archived_at INTEGER NOT NULL DEFAULT 0  -- 0 = active; see circle_archive.go
 );
 
 CREATE TABLE IF NOT EXISTS circle_members (

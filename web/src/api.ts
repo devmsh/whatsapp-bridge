@@ -438,6 +438,8 @@ export interface Circle {
   keywords?: string[]
   child_circles?: number[]
   parent_ids?: number[] // direct parent-circle ids; empty for top-level
+  /** Unix seconds when the circle was archived; 0 or missing = active. */
+  archived_at?: number
   /** Per-row counts for the circle tree. Not sent yet: the circle home API adds them. */
   counts?: { needs_you?: number; open_tasks?: number }
   /** Unix seconds of the next meeting, when the API sends it. */
@@ -2067,6 +2069,11 @@ export const api = {
   removeTaskCircle: (id: number, circleId: number) =>
     del(`/api/v2/tasks/${id}/circles`, { circle_id: circleId }),
   deleteCircle: (id: number) => del(`/api/v2/circles/${id}`),
+  // archiveCircle hides a circle from the lists. Nothing is deleted. Its
+  // sub-circles move up to its parents; moved_up lists them.
+  archiveCircle: (id: number) =>
+    postBody<{ archived_at: number; moved_up: number[] }>(`/api/v2/circles/${id}/archive`, {}),
+  unarchiveCircle: (id: number) => postBody<{ archived_at: number }>(`/api/v2/circles/${id}/unarchive`, {}),
   addCircleMember: (id: number, member_type: MemberType, member_ref: string) =>
     postBody<{ success: boolean }>(`/api/v2/circles/${id}/members`, { member_type, member_ref }),
   removeCircleMember: (id: number, member_type: MemberType, member_ref: string) =>

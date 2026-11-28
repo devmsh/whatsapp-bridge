@@ -12,6 +12,7 @@ import {
 import { CIRCLE_COLORS, pickColor } from '../colors'
 import { initial, jidUser } from '../format'
 import { AddMembers } from './AddMembers'
+import { confirmArchive, isArchived, restoreCircle } from './archive'
 
 // splitNotes: the first line of the notes is the circle's purpose (shown
 // under its name). The rest is free notes.
@@ -137,6 +138,19 @@ export function CircleSettingsTab({
       const sub = await api.createCircle(n, pickColor(circles))
       await api.addCircleMember(circle.id, 'circle', String(sub.id))
       setNewSub(null)
+      loadMembers()
+      onChanged()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  // Archive or restore. Archive moves the sub-circles up, so the member
+  // list is read again.
+  async function toggleArchive() {
+    try {
+      if (isArchived(circle)) await restoreCircle(circle.id)
+      else if (!(await confirmArchive(circle, circles))) return
       loadMembers()
       onChanged()
     } catch (e) {
@@ -364,6 +378,23 @@ export function CircleSettingsTab({
         <MergeSection circle={circle} circles={circles} onMerged={onMerged} />
       </div>
 
+      <h3 className="mb-1 mt-8 text-[15px] font-semibold text-neutral-100">{isArchived(circle) ? 'Restore' : 'Archive'}</h3>
+      <p className="mb-2 text-xs text-neutral-400">
+        {isArchived(circle)
+          ? 'This circle is archived. Restore puts it back in the circle list, the filters and the counts.'
+          : 'Hides the circle from the circle list, the filters and the counts. Nothing is deleted. Its sub-circles move up one level.'}
+      </p>
+      <button
+        onClick={toggleArchive}
+        className={
+          isArchived(circle)
+            ? 'rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-500'
+            : 'rounded-lg border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-900'
+        }
+      >
+        {isArchived(circle) ? 'Restore this circle' : 'Archive this circle'}
+      </button>
+
       <h3 className="mb-1 mt-8 text-[15px] font-semibold text-neutral-100">Delete</h3>
       <p className="mb-2 text-xs text-neutral-400">Deletes the circle only. Its chats, people, tasks and meetings stay.</p>
       <button
@@ -496,7 +527,7 @@ function MergeSection({
     }
   }
   const others = circles
-    .filter((c) => c.id !== circle.id && !inside.has(c.id))
+    .filter((c) => c.id !== circle.id && !inside.has(c.id) && !isArchived(c))
     .sort((a, b) => a.name.localeCompare(b.name))
   const [targetId, setTargetId] = useState<number>(others[0]?.id || 0)
   const [preview, setPreview] = useState<MergeResult | null>(null)
