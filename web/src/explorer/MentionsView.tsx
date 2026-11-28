@@ -25,7 +25,8 @@ export function MentionsView({
   mentionIndex: Map<string, MentionEntry>
   selfDigits?: Set<string>
   /** Focus is on: show only the mentions from the Focus circle's chats. */
-  focus?: { name: string; inScope: (chatJID: string) => boolean } | null
+  /** ready is false until the chat map has loaded (we cannot filter yet). */
+  focus?: { name: string; ready: boolean; inScope: (chatJID: string) => boolean } | null
   /** A mention chip inside a context/mention bubble was clicked — open that
    *  DM, same as everywhere else in the app. */
   onOpenChat: (jid: string) => void
@@ -58,7 +59,7 @@ export function MentionsView({
   if (error && !mentions) {
     return <p className="p-5 text-sm text-red-300">{error}</p>
   }
-  if (!mentions) {
+  if (!mentions || (focus && !focus.ready)) {
     return <p className="p-5 text-sm text-neutral-600">Loading…</p>
   }
   const shown = focus ? mentions.filter((m) => focus.inScope(m.chat_jid)) : mentions

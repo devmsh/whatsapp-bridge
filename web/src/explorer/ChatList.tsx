@@ -35,7 +35,7 @@ export function ChatList({
   nameMap: Map<string, string>
   circles: Circle[]
   /** Focus is on: show only this circle's chats (and its sub-circles'). */
-  focus?: { id: number; name: string; scope: Set<number> } | null
+  focus?: { id: number; name: string; scope: Set<number>; chatsReady: boolean } | null
   /** The circles of every chat (hidden chats left out), from Explorer. */
   chatCircles: Record<string, ChatCirclesInfo>
   selected: string | null
@@ -85,6 +85,9 @@ export function ChatList({
   const focusId = focus?.id ?? null
   useEffect(() => setPeekAll(false), [focusId])
   const focusScope = focus && !peekAll ? focus.scope : null
+  // The chat map is not loaded yet: we cannot tell which chats are in the
+  // circle, so say "Loading" instead of a wrong "No chats".
+  const focusWaiting = !!focusScope && !focus?.chatsReady
   const circleById = useMemo(() => new Map(circles.map((c) => [c.id, c] as const)), [circles])
   // Filter the list to one circle and its sub-circles. A shared DM (the
   // person is in several circles) belongs to none, like on the circle home.
@@ -422,7 +425,12 @@ export function ChatList({
           </button>
         )}
 
-        {rows.length === 0 && (
+        {rows.length === 0 && view === 'normal' && focusWaiting && (
+          <div className="p-6 text-center text-xs text-neutral-600">
+            Loading the chats of <bdi>{focus?.name}</bdi>…
+          </div>
+        )}
+        {rows.length === 0 && !(view === 'normal' && focusWaiting) && (
           <div className="p-6 text-center text-xs text-neutral-600">
             {view === 'archived'
               ? 'No archived chats'

@@ -1617,9 +1617,14 @@ export const api = {
     const res = await fetch('/api/v2/stats/messages')
     return res.json()
   },
+  // circles throws on a bad answer, so a failed load is never taken for
+  // "you have no circles" (that would turn Focus off and drop ?focus=).
   circles: async (): Promise<Circle[]> => {
     const res = await fetch('/api/v2/circles')
-    return res.json()
+    if (!res.ok) throw new Error(`circles: ${res.status}`)
+    const data = await res.json()
+    if (!Array.isArray(data)) throw new Error('circles: not a list')
+    return data
   },
   // recentCircles is the "Recent" list of the circle tree. It lives on the
   // server, so the mac app and the web app agree. Newest first, at most 5.

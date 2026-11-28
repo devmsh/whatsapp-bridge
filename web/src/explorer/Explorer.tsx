@@ -212,9 +212,13 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         .catch(() => {})
       api
         .circles()
-        .then((c) => setCircles(c || []))
+        // Loaded only on a good answer. A failed load must not look like
+        // "no circles": that would turn Focus off and drop ?focus= for good.
+        .then((c) => {
+          setCircles(c)
+          setCirclesLoaded(true)
+        })
         .catch(() => {})
-        .finally(() => setCirclesLoaded(true))
       api
         .unassignedGroups()
         .then((r) => setUnassignedCount(r.count || 0))
@@ -245,7 +249,13 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   }, [])
 
   const reloadCircles = useCallback(() => {
-    api.circles().then((c) => setCircles(c || [])).catch(() => {})
+    api
+      .circles()
+      .then((c) => {
+        setCircles(c)
+        setCirclesLoaded(true)
+      })
+      .catch(() => {})
     // The Unassigned badge moves with the circles: filing a group into one
     // takes it out of the list, so refresh both together.
     api.unassignedGroups().then((r) => setUnassignedCount(r.count || 0)).catch(() => {})
@@ -324,9 +334,14 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // MentionsView also fires 'wa.mentions-changed' right after a dismiss or
   // reply so the badge doesn't wait up to a minute to catch up with what the
   // user just did — same shape as 'wa.chats-changed'.
-  const [mentionsCount, setMentionsCount] = useState(0)
+  // We keep the chat of each mention (not just the count), so the badge can
+  // follow Focus like the Mentions page does.
+  const [mentionChats, setMentionChats] = useState<string[]>([])
   const reloadMentionsCount = useCallback(() => {
-    api.mentions().then((m) => setMentionsCount(m.length)).catch(() => setMentionsCount(0))
+    api
+      .mentions()
+      .then((m) => setMentionChats((m || []).map((x) => x.chat_jid)))
+      .catch(() => setMentionChats([]))
   }, [])
   usePoll(reloadMentionsCount, 60_000, [])
   useEffect(() => {
@@ -962,7 +977,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const scope = useMemo(() => (focusCircle ? focusScope(circles, focusCircle.id) : null), [circles, focusCircle])
   // The circles of every chat, for Focus on search results (the chat list
   // loads its own copy for its dots and filter).
-  const chatCircleMap = useCircleChatMap(circles)
+  const { map: chatCircleMap, loaded: chatMapLoaded } = useCircleChatMap(circles)
   // Tasks under Focus: only the circle's tasks (circle_ids_all), and the
   // counts made from that list, so every number matches what is shown.
   const shownTasks = useMemo(
@@ -973,7 +988,18 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     () => (focusCircle ? countTasks(shownTasks) : taskCounts),
     [focusCircle, shownTasks, taskCounts],
   )
-  const focusInfo = focusCircle && scope ? { id: focusCircle.id, name: focusCircle.name, scope } : null
+  const focusInfo =
+    focusCircle && scope ? { id: focusCircle.id, name: focusCircle.name, scope, chatsReady: chatMapLoaded } : null
+  // Rail badges follow Focus too, so the rail and the pages show the same
+  // numbers. Until the chat map loads we cannot filter, so they count all.
+  const badgeChatInScope = useCallback(
+    (jid: string) => !scope || !chatMapLoaded || chatInScope(chatCircleMap[jid], scope),
+    [scope, chatMapLoaded, chatCircleMap],
+  )
+  const mentionsCount = useMemo(
+    () => mentionChats.filter((jid) => badgeChatInScope(jid)).length,
+    [mentionChats, badgeChatInScope],
+  )
   const upcomingMeetings = scope ? upcomingList.filter((m) => meetingInScope(m, scope)).length : upcomingList.length
   // Focus on, and the Tasks page points at a circle outside it: go back to
   // "On me", or the list would be empty for no clear reason.
@@ -988,7 +1014,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
       {focusCircle && (
         // Focus bar: always on top of the app while Focus is on.
         <div
-          className="flex shrink-0 items-center justify-center gap-2 bg-emerald-700 px-3 py-1 text-[13px] text-white"
+          role="status"
+          className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 bg-emerald-700 px-3 py-1 text-[13px] text-white"
           title="Focus shows only this circle in Chats, Tasks, Meetings and Mentions. Notifications still come from every chat."
         >
           <span className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/60" style={{ backgroundColor: focusCircle.color }} />
@@ -1005,6 +1032,11 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             Exit
           </button>
           <kbd className="hidden rounded border border-white/50 px-1 text-[11px] md:inline">Esc</kbd>
+          {/* Visible text, not only a tooltip: touch, keyboard and screen
+              reader users must also learn that notifications are not cut. */}
+          <span className="text-[12px] text-white/80">
+            Notifications still come from every chat.
+          </span>
         </div>
       )}
     <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1092,7 +1124,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
           onPick={onRailPick}
           onSettings={() => setShowSettings(true)}
           unreadChats={chats.reduce(
-            (n, c) => n + (!c.is_archived && !c.is_hidden && c.unread_count > 0 ? 1 : 0),
+            (n, c) =>
+              n + (!c.is_archived && !c.is_hidden && c.unread_count > 0 && badgeChatInScope(c.jid) ? 1 : 0),
             0,
           )}
           openTasks={shownTaskCounts ? shownTaskCounts.on_me + shownTaskCounts.asked_by_me + shownTaskCounts.team_client : 0}
@@ -1291,7 +1324,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             // Focus: search still finds everything, but marks what is
             // outside the circle.
             outside={
-              focusInfo
+              focusInfo && chatMapLoaded
                 ? (h) =>
                     hitInScope(h, focusInfo.scope, focusInfo.id, chatCircleMap, allTasks) ? null : focusInfo.name
                 : undefined
@@ -1418,7 +1451,15 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             nameMap={nameMap}
             mentionIndex={mentionIndex}
             selfDigits={selfDigits}
-            focus={focusInfo ? { name: focusInfo.name, inScope: (jid) => chatInScope(chatCircleMap[jid], focusInfo.scope) } : null}
+            focus={
+              focusInfo
+                ? {
+                    name: focusInfo.name,
+                    ready: chatMapLoaded,
+                    inScope: (jid) => chatInScope(chatCircleMap[jid], focusInfo.scope),
+                  }
+                : null
+            }
             onOpenChat={openChat}
             onNavigate={navigateToMention}
           />
