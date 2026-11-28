@@ -1817,8 +1817,11 @@ function Composer({
   // under the NEW chat's key before the load completes.
   useEffect(() => {
     try {
+      // Text the user typed before wins. Else use a draft handed in by an
+      // action (Remind, Nudge, Reply in origin). This effect runs after the
+      // one that places initialText, so without this it wiped the draft.
       const saved = localStorage.getItem(draftKey(jid))
-      setText(saved || '')
+      setText(saved || initialText || '')
       requestAnimationFrame(resize)
     } catch {
       setText('')
