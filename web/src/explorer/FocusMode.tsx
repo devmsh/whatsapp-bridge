@@ -8,6 +8,7 @@ import { FocusSwitcher } from './FocusSwitcher'
 import { FocusTasks } from './FocusTasks'
 import { MessageThread } from './MessageThread'
 import type { CircleTab } from '../router/hash'
+import { hasAnyChatUnlock, isUnlocked } from '../hidden'
 
 // FocusMode is a full-screen, per-circle takeover: when active, Explorer
 // renders ONLY this component (tab bar, aside, and main are not rendered).
@@ -119,14 +120,16 @@ export function FocusMode({
   }, [])
 
   // Escape goes back one step per press:
-  //   1. a menu, picker or dialog is open -> it closes itself (we do nothing)
+  //   0. hidden chats are unlocked -> Explorer relocks at once (we do nothing)
+  //   1. a menu, picker or dialog is open -> close it
   //   2. a side panel is open (Manage, a chat, all tasks) -> close it
   //   3. nothing is open -> exit Focus
-  // Explorer skips its hidden-chat relock while Focus is open, so one press
-  // never does two things.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape' || e.defaultPrevented) return
+      // The relock is a privacy gesture. It must win on the first press,
+      // even from the composer, so leave this press to Explorer.
+      if (isUnlocked() || hasAnyChatUnlock()) return
       // Typing in a field: Escape only leaves the field.
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
@@ -138,10 +141,20 @@ export function FocusMode({
         setShowProfile(false)
         return
       }
-      // Menus and dialogs use a full-screen "fixed inset-0" layer, and close
-      // on Escape by themselves. The Manage panel uses one layer too.
-      const layers = document.querySelectorAll('.fixed.inset-0').length - (managing ? 1 : 0)
-      if (layers > 0) return
+      // Menus and dialogs use a full-screen "fixed inset-0" layer. Some close
+      // on Escape by themselves. Others only close on a click outside. So
+      // wait for React to update; if the top layer is still there, click it.
+      // The Manage panel is marked with data-focus-panel and is step 2.
+      const layers = document.querySelectorAll<HTMLElement>(
+        '.fixed.inset-0:not([data-focus-panel])',
+      )
+      if (layers.length > 0) {
+        const top = layers[layers.length - 1]
+        setTimeout(() => {
+          if (top.isConnected) top.click()
+        }, 0)
+        return
+      }
       e.preventDefault()
       if (managing) setManaging(false)
       else if (activeChatJid != null) setActiveChatJid(null)

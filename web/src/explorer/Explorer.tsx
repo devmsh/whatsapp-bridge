@@ -466,10 +466,10 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
       showNewsletters || showShortcuts || showCompose || dndOpen ||
       showProfiling || showBriefing || showStarred || showQuickReplies ||
       showWorkingHours || showUnlock || recoOpen ||
-      hideTarget !== null || unlockPrompt !== null || selectedTask !== null ||
-      // Focus Mode has its own Escape steps (close menu, close panel, exit).
-      // Exit Focus first; the next Escape relocks.
-      focusCircleId !== null
+      hideTarget !== null || unlockPrompt !== null || selectedTask !== null
+    // Focus Mode is not an overlay here. Its own Escape steps stand aside
+    // while hidden chats are unlocked, so the first Escape relocks. The
+    // relock goes to the normal list, which also closes Focus.
 
     async function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape' || e.defaultPrevented) return
@@ -496,7 +496,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     showSettings, showPrivacy, showSelfProfile, showNewsletters,
     showShortcuts, showCompose, dndOpen, showProfiling, showBriefing,
     showStarred, showQuickReplies, showWorkingHours, showUnlock, recoOpen,
-    hideTarget, unlockPrompt, selectedTask, focusCircleId,
+    hideTarget, unlockPrompt, selectedTask,
   ])
 
   // Deep links into a chat, from two sources:
