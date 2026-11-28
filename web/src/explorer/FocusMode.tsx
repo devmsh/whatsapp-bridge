@@ -7,6 +7,7 @@ import { FocusStream } from './FocusStream'
 import { FocusSwitcher } from './FocusSwitcher'
 import { FocusTasks } from './FocusTasks'
 import { MessageThread } from './MessageThread'
+import type { CircleTab } from '../router/hash'
 
 // FocusMode is a full-screen, per-circle takeover: when active, Explorer
 // renders ONLY this component (tab bar, aside, and main are not rendered).
@@ -32,6 +33,7 @@ export function FocusMode({
   allTasks,
   me,
   initialManaging,
+  tab,
   onOpenChat,
   onExit,
   onSwitchCircle,
@@ -62,6 +64,9 @@ export function FocusMode({
   allTasks: Task[]
   me: Me | null
   initialManaging: boolean
+  // The circle page tab from the URL. Not used for the layout yet; the
+  // circle home page (next step) shows it.
+  tab: CircleTab
   onOpenChat: (jid: string, draft?: string) => void
   onExit: () => void
   onSwitchCircle: (id: number) => void
@@ -113,13 +118,50 @@ export function FocusMode({
     return () => window.removeEventListener('wa-open-chat', onOpenChat)
   }, [])
 
+  // Escape goes back one step per press:
+  //   1. a menu, picker or dialog is open -> it closes itself (we do nothing)
+  //   2. a side panel is open (Manage, a chat, all tasks) -> close it
+  //   3. nothing is open -> exit Focus
+  // Explorer skips its hidden-chat relock while Focus is open, so one press
+  // never does two things.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // Typing in a field: Escape only leaves the field.
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
+        t.blur()
+        return
+      }
+      if (showProfile) {
+        e.preventDefault()
+        setShowProfile(false)
+        return
+      }
+      // Menus and dialogs use a full-screen "fixed inset-0" layer, and close
+      // on Escape by themselves. The Manage panel uses one layer too.
+      const layers = document.querySelectorAll('.fixed.inset-0').length - (managing ? 1 : 0)
+      if (layers > 0) return
+      e.preventDefault()
+      if (managing) setManaging(false)
+      else if (activeChatJid != null) setActiveChatJid(null)
+      else if (browsingAllTasks) setBrowsingAllTasks(false)
+      else onExit()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showProfile, managing, activeChatJid, browsingAllTasks, onExit])
+
   useEffect(() => {
     const handler = (window as any).webkit?.messageHandlers?.app
     handler?.postMessage({ type: 'visible-chat', jid: activeChatJid })
   }, [activeChatJid])
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100">
+    <div
+      data-circle-tab={tab}
+      className="flex h-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100"
+    >
       <header className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-3">
         <span
           className="h-3.5 w-3.5 shrink-0 rounded-full"
