@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Circle Home Mockup</title>
+<style>
+/* Tokens copied from web/src/index.css (inverted neutral ramp) + taskUtil.ts badges. */
+:root{
+  --n950:#ffffff; --n900:#f0f2f5; --n800:#e9edef; --n700:#d1d7db; --n600:#aebac1;
+  --n500:#8696a0; --n400:#667781; --n300:#54656f; --n200:#3b4a54; --n100:#111b21;
+  --rail:#f4f4f4; --hover:#f6f5f4; --header:#f4f4f4; --wall:#f4f1ec; --bin:#ffffff; --bout:#e0fcd7;
+  --accent:#00a884; --accent-strong:#008069; --brand:#25d366;
+  --red:#b91c1c; --red-bg:rgba(239,68,68,.13);
+  --k-onme-bg:rgba(0,168,132,.14); --k-onme:#00715a;
+  --k-asked-bg:rgba(99,102,241,.15); --k-asked:#4338ca;
+  --k-team-bg:rgba(245,158,11,.16); --k-team:#92400e;
+  --maybe-bg:rgba(14,165,233,.14); --maybe:#0369a1;
+  --warn-bg:rgba(245,158,11,.14); --warn:#92400e;
+  --shadow:0 8px 28px rgba(11,20,26,.16);
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --n950:#0b141a; --n900:#111b21; --n800:#202c33; --n700:#2a3942; --n600:#3b4a54;
+  --n500:#8696a0; --n400:#aebac1; --n300:#c4ced3; --n200:#d1d7db; --n100:#e9edef;
+  --rail:#0b141a; --hover:#202c33; --header:#202c33; --wall:#0b141a; --bin:#202c33; --bout:#005c4b;
+  --red:#fca5a5; --k-onme:#5eead4; --k-asked:#a5b4fc; --k-team:#fcd34d; --maybe:#7dd3fc; --warn:#fcd34d;
+  --shadow:0 8px 28px rgba(0,0,0,.5);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--n900);color:var(--n100);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Arabic",sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+input,textarea,select{font:inherit;color:var(--n100);background:var(--n900);border:1px solid var(--n800);border-radius:8px;padding:7px 10px;width:100%}
+input:focus-visible,textarea:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+
+/* ---------- mockup controls (not part of the app) ---------- */
+.mk{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 16px;background:#1f2937;color:#f9fafb;font-size:12.5px}
+.mk b{font-weight:600;margin-inline-end:4px}
+.mk .grp{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.mk button{padding:3px 9px;border-radius:999px;border:1px solid #4b5563;color:#e5e7eb}
+.mk button[aria-pressed="true"]{background:#f9fafb;color:#111827;border-color:#f9fafb}
+.stage{padding:16px;display:flex;justify-content:center}
+.frame{width:100%;max-width:1440px;height:880px;border:1px solid var(--n800);border-radius:10px;overflow:hidden;background:var(--n950);display:flex;flex-direction:column;position:relative;box-shadow:var(--shadow)}
+.frame.phone{max-width:420px;height:860px}
+
+/* ---------- focus bar ---------- */
+.focusbar{display:flex;align-items:center;justify-content:center;gap:10px;height:28px;flex:none;background:var(--accent-strong);color:#fff;font-size:12.5px}
+.focusbar .dot{width:8px;height:8px;border-radius:50%}
+.focusbar button{color:#fff;text-decoration:underline;text-underline-offset:2px}
+.focusbar kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid rgba(255,255,255,.5);border-radius:4px;padding:0 4px}
+
+.app{flex:1;display:flex;min-height:0}
+/* ---------- rail (same as today: icon + label) ---------- */
+.rail{width:220px;flex:none;background:var(--rail);border-inline-end:1px solid var(--n800);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.rail a{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:8px;color:var(--n100);text-decoration:none;font-size:14.5px}
+.rail a:hover{background:var(--n800)}
+.rail a.on{background:var(--n800);font-weight:600}
+.rail svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;flex:none}
+.rail .cnt{margin-inline-start:auto;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;background:var(--brand);color:#fff}
+.rail .cnt.grey{background:none;color:var(--n400)}
+.rail hr{border:0;border-top:1px solid var(--n800);margin:6px 4px}
+
+/* ---------- second column: circle tree ---------- */
+.side{width:300px;flex:none;border-inline-end:1px solid var(--n800);display:flex;flex-direction:column;min-height:0;background:var(--n950)}
+.side-h{padding:14px 16px 8px;display:flex;align-items:center;justify-content:space-between}
+.side-h h1{margin:0;font-size:24px;font-weight:700}
+.iconbtn{width:30px;height:30px;border-radius:8px;display:inline-grid;place-items:center;color:var(--n400)}
+.iconbtn:hover{background:var(--n800);color:var(--n100)}
+.iconbtn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8}
+.search{margin:0 12px 8px;position:relative}
+.search input{padding-inline-start:30px;background:var(--n900);border-color:transparent}
+.search svg{position:absolute;inset-inline-start:9px;top:9px;width:15px;height:15px;stroke:var(--n400);fill:none;stroke-width:2}
+.tree{flex:1;overflow:auto;padding:0 8px 8px}
+.sec{font-size:11.5px;font-weight:600;color:var(--n400);text-transform:uppercase;letter-spacing:.04em;padding:10px 8px 4px}
+.trow{display:flex;align-items:center;gap:6px;min-height:34px;padding:0 8px;border-radius:8px;cursor:pointer;width:100%;text-align:start}
+.trow:hover{background:var(--hover)}
+.trow.on{background:var(--n800)}
+.trow .car{width:16px;height:16px;flex:none;display:grid;place-items:center;color:var(--n400);font-size:10px}
+.trow .car.x{transform:rotate(90deg)}
+html[dir=rtl] .trow .car:not(.x){transform:scaleX(-1)}
+.cdot{width:10px;height:10px;border-radius:50%;flex:none}
+.trow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow.on .nm{font-weight:600}
+.cnts{display:flex;gap:4px;align-items:center;flex:none}
+.pill{font-size:11px;font-weight:700;border-radius:999px;padding:0 6px;line-height:18px;min-width:18px;text-align:center}
+.pill.needs{background:var(--red-bg);color:var(--red)}
+.pill.open{background:var(--n800);color:var(--n300)}
+.pill.meet{font-weight:500;color:var(--n400);background:none;padding:0 2px}
+.side-foot{border-top:1px solid var(--n800);padding:6px 8px}
+.legend{font-size:11.5px;color:var(--n400);padding:4px 8px 2px;display:flex;gap:10px;flex-wrap:wrap}
+
+/* ---------- main ---------- */
+.main{flex:1;min-width:0;display:flex;min-height:0;position:relative}
+.home{flex:1;min-width:0;overflow:auto}
+.home-in{max-width:880px;margin:0 auto;padding:16px 28px 48px}
+.crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12.5px;color:var(--n400)}
+.crumbs button{color:var(--n400)}
+.crumbs button:hover{color:var(--accent-strong);text-decoration:underline}
+.crumbs .sep{color:var(--n600)}
+.hd{display:flex;align-items:flex-start;gap:12px;margin-top:6px}
+.hd .sw{width:14px;height:14px;border-radius:50%;margin-top:10px;flex:none}
+.hd h2{margin:0;font-size:24px;line-height:1.3;font-weight:700}
+.hd .purpose{color:var(--n300);margin-top:2px}
+.hd .grow{flex:1;min-width:0}
+.hd .acts{display:flex;gap:8px;align-items:center;flex:none;padding-top:4px}
+.switch{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--n200);cursor:pointer;user-select:none}
+.switch .tr{width:34px;height:20px;border-radius:999px;background:var(--n700);position:relative;transition:background .15s}
+.switch .tr::after{content:"";position:absolute;top:2px;inset-inline-start:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:inset-inline-start .15s}
+.switch[aria-checked="true"] .tr{background:var(--accent)}
+.switch[aria-checked="true"] .tr::after{inset-inline-start:16px}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid var(--n700);font-size:13px;color:var(--n100);background:var(--n950);white-space:nowrap}
+.btn:hover{background:var(--n900)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--accent-strong)}
+.btn.sm{padding:3px 9px;font-size:12.5px}
+.btn.danger{color:var(--red)}
+.link{color:var(--accent-strong);font-weight:500}
+:root[data-theme=dark] .link{color:var(--accent)}
+.link:hover{text-decoration:underline}
+.brief{margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--n400)}
+.brief.old{color:var(--warn)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--n800);margin-top:14px}
+.tabs button{padding:8px 12px;border-bottom:2px solid transparent;color:var(--n400);font-weight:500;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--n100);border-color:var(--accent)}
+.menu{position:absolute;z-index:20;background:var(--n950);border:1px solid var(--n800);border-radius:10px;box-shadow:var(--shadow);padding:4px;min-width:190px}
+.menu button{display:block;width:100%;text-align:start;padding:7px 10px;border-radius:6px}
+.menu button:hover{background:var(--n900)}
+.menu hr{border:0;border-top:1px solid var(--n800);margin:4px}
+
+.banner{margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:var(--warn-bg);color:var(--n100);font-size:13.5px}
+.banner .t{flex:1;min-width:200px}
+.banner.info{background:var(--maybe-bg)}
+
+section.blk{margin-top:22px}
+.bh{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.bh h3{margin:0;font-size:15px;font-weight:700}
+.bh .n{color:var(--n400);font-size:13px}
+.bh .sp{flex:1}
+.fold{display:flex;align-items:center;gap:6px;color:var(--n400);font-size:13px;padding:6px 2px}
+.fold .car{font-size:10px;display:inline-block}
+.fold .car.x{transform:rotate(90deg)}
+
+/* Needs you rows */
+.need{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--n800);border-radius:10px;margin-bottom:6px;background:var(--n950);cursor:pointer}
+.need:hover{border-color:var(--n700)}
+.need .why{font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;white-space:nowrap;flex:none;margin-top:1px}
+.why.overdue{background:var(--red-bg);color:var(--red)}
+.why.maybe{background:var(--maybe-bg);color:var(--maybe)}
+.why.reply{background:var(--k-onme-bg);color:var(--k-onme)}
+.why.mention{background:var(--k-asked-bg);color:var(--k-asked)}
+.need .body{flex:1;min-width:0}
+.need .t{font-weight:600}
+.need .m{font-size:12.5px;color:var(--n400);margin-top:2px}
+.need .act{display:flex;gap:6px;flex:none}
+
+/* Task rows (same as TaskRow.tsx) */
+.seg{display:inline-flex;background:var(--n900);border-radius:9px;padding:3px;gap:2px}
+.seg button{display:inline-flex;gap:5px;padding:4px 12px;border-radius:7px;font-size:13px;color:var(--n300)}
+.seg button[aria-pressed="true"]{background:var(--n950);color:var(--n100);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.seg .c{color:var(--n400);font-weight:500}
+.task{display:flex;gap:10px;padding:10px 12px;border:1px solid var(--n800);border-radius:10px;margin-bottom:6px;cursor:pointer;background:var(--n950)}
+.task:hover{border-color:var(--n700)}
+.task.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.chk{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--n600);flex:none;margin-top:1px}
+.task .t{font-weight:600;display:flex;gap:8px;align-items:flex-start}
+.task .t span:first-child{flex:1}
+.badge{font-size:10.5px;font-weight:600;border-radius:999px;padding:1px 7px;white-space:nowrap;flex:none}
+.badge.on_me{background:var(--k-onme-bg);color:var(--k-onme)}
+.badge.asked_by_me{background:var(--k-asked-bg);color:var(--k-asked)}
+.badge.team_client{background:var(--k-team-bg);color:var(--k-team)}
+.badge.maybe{background:var(--maybe-bg);color:var(--maybe)}
+.task ul{margin:4px 0 0;padding-inline-start:16px;font-size:12.5px;color:var(--n400)}
+.meta{font-size:12px;color:var(--n400);margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px}
+.meta .who{color:var(--n200);font-weight:500}
+.meta .late{color:var(--red);font-weight:600}
+.from{font-size:11.5px;color:var(--n400);border:1px solid var(--n800);border-radius:999px;padding:0 7px}
+
+/* Meetings / chats / people rows */
+.row{display:flex;gap:12px;align-items:center;padding:8px 10px;border-radius:8px;cursor:pointer}
+.row:hover{background:var(--hover)}
+.row .body{flex:1;min-width:0}
+.row .t{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .m{font-size:12.5px;color:var(--n400);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.date{width:48px;flex:none;text-align:center;border:1px solid var(--n800);border-radius:8px;padding:3px 0;line-height:1.15}
+.date .d{font-size:16px;font-weight:700}
+.date .w{font-size:10.5px;color:var(--n400);text-transform:uppercase}
+.av{width:34px;height:34px;border-radius:50%;flex:none;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px}
+.unread{background:var(--brand);color:#fff;border-radius:999px;font-size:11px;font-weight:700;padding:0 7px;line-height:18px}
+.list{border:1px solid var(--n800);border-radius:10px;padding:4px}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.cchip{display:inline-flex;align-items:center;gap:5px;font-size:12px;border:1px solid var(--n800);border-radius:999px;padding:1px 8px;color:var(--n200);background:var(--n950)}
+.cchip:hover{border-color:var(--accent);color:var(--accent-strong)}
+.cchip .cdot{width:8px;height:8px}
+.subs{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
+.card{border:1px solid var(--n800);border-radius:10px;padding:12px;cursor:pointer;text-align:start;background:var(--n950)}
+.card:hover{border-color:var(--n700);background:var(--hover)}
+.card .t{display:flex;gap:8px;align-items:center;font-weight:600}
+.card .m{font-size:12.5px;color:var(--n400);margin-top:6px}
+.hint{font-size:13px;color:var(--n300);padding:8px 12px;border:1px dashed var(--n700);border-radius:10px;margin-bottom:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.empty{text-align:center;padding:48px 16px;color:var(--n300)}
+.empty h3{margin:0 0 6px;color:var(--n100)}
+.skel{background:linear-gradient(90deg,var(--n900),var(--n800),var(--n900));background-size:200% 100%;animation:sh 1.2s infinite;border-radius:8px}
+@keyframes sh{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}}
+
+/* ---------- side panel ---------- */
+.panel{position:relative;width:440px;flex:none;border-inline-start:1px solid var(--n800);display:flex;flex-direction:column;min-height:0;background:var(--n950)}
+.ph{display:flex;align-items:flex-start;gap:8px;padding:12px 14px;border-bottom:1px solid var(--n800);background:var(--n950)}
+.ph .grow{flex:1;min-width:0}
+.ph .t{font-weight:700;font-size:16px}
+.pb{flex:1;overflow:auto;padding:14px}
+.pf{border-top:1px solid var(--n800);padding:10px 14px;display:flex;gap:8px;flex-wrap:wrap}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:10px 8px;align-items:center;font-size:13.5px}
+.kv .k{color:var(--n400)}
+.proof{border:1px solid var(--maybe);background:var(--maybe-bg);border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:13px}
+.proof .img{height:90px;border-radius:6px;margin:8px 0;background:repeating-linear-gradient(45deg,var(--n800) 0 8px,var(--n900) 8px 16px);display:grid;place-items:center;color:var(--n400);font-size:12px}
+.chathd{display:flex;gap:10px;align-items:center;padding:10px 14px;background:var(--header);border-bottom:1px solid var(--n800)}
+.chathd .grow{flex:1;min-width:0}
+.chathd .t{font-weight:600}
+.circlechip{display:inline-flex;align-items:center;gap:5px;font-size:12px;border-radius:999px;padding:1px 8px;background:var(--n950);border:1px solid var(--n700);color:var(--n200)}
+.circlechip:hover{border-color:var(--accent);color:var(--accent-strong)}
+.circlechip .cdot{width:8px;height:8px}
+.wall{background:var(--wall);flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:6px}
+.bub{max-width:80%;padding:6px 10px;border-radius:8px;background:var(--bin);font-size:13.5px;box-shadow:0 1px .5px rgba(11,20,26,.13)}
+.bub.out{align-self:flex-end;background:var(--bout)}
+.bub .tm{font-size:10.5px;color:var(--n400);text-align:end;margin-top:2px}
+.bub .who{font-size:12px;font-weight:600;color:var(--accent-strong)}
+.composer{display:flex;gap:8px;padding:8px 10px;background:var(--header)}
+.picker{position:absolute;z-index:30;top:52px;inset-inline-end:14px;width:290px;background:var(--n950);border:1px solid var(--n800);border-radius:10px;box-shadow:var(--shadow);padding:8px}
+.picker label{display:flex;gap:8px;align-items:center;padding:5px 6px;border-radius:6px;font-size:13.5px}
+.picker label:hover{background:var(--n900)}
+.picker input[type=checkbox]{width:auto}
+
+/* settings */
+.form{display:grid;gap:16px;margin-top:18px}
+.field label{display:block;font-weight:600;font-size:13px;margin-bottom:5px}
+.field .help{font-size:12.5px;color:var(--n400);margin-top:4px}
+.swatches{display:flex;gap:8px}
+.swatches button{width:26px;height:26px;border-radius:50%;border:2px solid transparent}
+.swatches button[aria-pressed="true"]{border-color:var(--n100)}
+.kw{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid var(--n800);border-radius:8px;padding:6px;background:var(--n900)}
+.kw span{background:var(--n950);border:1px solid var(--n800);border-radius:999px;padding:1px 8px;font-size:12.5px}
+.kw input{border:0;background:none;width:140px;padding:2px 4px}
+.mem h4{margin:16px 0 6px;font-size:13px;color:var(--n300);display:flex;gap:8px;align-items:center}
+.mem h4 .sp{flex:1}
+.rm{color:var(--n400);font-size:12.5px}
+.rm:hover{color:var(--red)}
+.dz{border:1px solid var(--red-bg);border-radius:10px;padding:12px;display:grid;gap:10px}
+.dz .r{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dz .r .t{flex:1;min-width:200px;font-size:13px;color:var(--n300)}
+.dlg-bg{position:absolute;inset:0;background:rgba(11,20,26,.4);display:grid;place-items:center;z-index:40}
+.dlg{width:min(420px,92%);background:var(--n950);border-radius:12px;box-shadow:var(--shadow);padding:16px}
+.dlg h3{margin:0 0 4px}
+
+/* phone bottom bar */
+.bottom{display:none}
+
+/* ---------- phone (420px) ---------- */
+.frame.phone .rail{display:none}
+.frame.phone .side{width:100%;border:0}
+.frame.phone .side.hide{display:none}
+.frame.phone .main.hide{display:none}
+.frame.phone .home-in{padding:12px 16px 40px}
+.frame.phone .hd{flex-wrap:wrap}
+.frame.phone .hd .acts{width:100%;justify-content:space-between}
+.frame.phone .panel{position:absolute;inset:0;width:auto;border:0;z-index:25}
+.frame.phone .bottom{display:flex;border-top:1px solid var(--n800);background:var(--rail);flex:none}
+.frame.phone .bottom a{flex:1;text-align:center;padding:8px 0 10px;font-size:11px;color:var(--n400);text-decoration:none}
+.frame.phone .bottom a.on{color:var(--accent-strong);font-weight:600}
+.frame.phone .tabs{overflow-x:auto}
+.backbtn{display:none}
+.frame.phone .backbtn{display:inline-flex}
+.frame.phone .task ul{display:none}
+
+/* data list at the end */
+.spec{max-width:1100px;margin:8px auto 60px;padding:0 16px;color:var(--n100)}
+.spec h2{font-size:20px}
+.spec h3{font-size:15px;margin:18px 0 6px}
+.spec table{border-collapse:collapse;width:100%;font-size:13px;background:var(--n950)}
+.spec td,.spec th{border:1px solid var(--n800);padding:6px 8px;text-align:start;vertical-align:top}
+.spec th{background:var(--n900)}
+.spec ul{padding-inline-start:20px}
+.spec code{font:12px ui-monospace,Menlo,monospace;background:var(--n900);padding:0 4px;border-radius:4px}
+</style>
+</head>
+<body>
+
+<div class="mk" role="toolbar" aria-label="Mockup controls">
+  <span><b>Mockup only.</b>Not the app.</span>
+  <span class="grp"><b>Theme</b><button data-mk="theme" data-v="light">Light</button><button data-mk="theme" data-v="dark">Dark</button></span>
+  <span class="grp"><b>Width</b><button data-mk="phone" data-v="0">Desktop</button><button data-mk="phone" data-v="1">Phone 420</button></span>
+  <span class="grp"><b>Direction</b><button data-mk="dir" data-v="ltr">LTR</button><button data-mk="dir" data-v="rtl">RTL</button></span>
+  <span class="grp"><b>State</b><button data-mk="state" data-v="normal">Normal</button><button data-mk="state" data-v="loading">Loading</button><button data-mk="go" data-v="12">Empty circle</button><button data-mk="go" data-v="11">Stale circle</button><button data-mk="go" data-v="1">Parent (roll-up)</button></span>
+  <span class="grp"><b>Open</b><button data-mk="open" data-v="chat:c1">Chat panel</button><button data-mk="open" data-v="chat:c9">Shared DM</button><button data-mk="open" data-v="task:t2">Maybe done task</button><button data-mk="open" data-v="meet:m1">Meeting</button></span>
+</div>
+
+<div class="stage"><div class="frame" id="frame"></div></div>
+
+<div class="spec" id="spec">
+  <h2>Data and API the design needs</h2>
+  <p>One call builds the home: <code>GET /api/circles/:id/home?include_sub=1</code>. The tree uses <code>GET /api/circles/tree</code>. All counts must use the same rule as the Tasks page (decision 3). Poll with <code>usePoll</code> only.</p>
+
+  <h3>1. Circle tree (second column)</h3>
+  <table><tr><th>Field</th><th>Type</th><th>Used for</th></tr>
+  <tr><td>id, name, color, parent_ids[]</td><td>int, string, hex, int[]</td><td>Tree rows. Many parents is allowed; the tree must be loop-safe (one builder: <code>circleTree.ts</code>).</td></tr>
+  <tr><td>counts.needs_you</td><td>int</td><td>Red pill. Overdue + Maybe done + awaiting reply + mentions. Rolled up.</td></tr>
+  <tr><td>counts.open_tasks</td><td>int</td><td>Grey pill. Same number as the Tasks page circle filter.</td></tr>
+  <tr><td>next_meeting_at</td><td>unix | null</td><td>"Tue" / "Today 14:00" text.</td></tr>
+  <tr><td>last_activity_at</td><td>unix</td><td>Stale flag (&gt; 30 days) and sorting.</td></tr>
+  <tr><td>recent_circle_ids[]</td><td>int[] (max 3)</td><td>"Recent" group. Written when a circle home opens. Server side, not localStorage, so the mac app and web agree.</td></tr>
+  <tr><td>suggestions_count, unsorted_chats_count</td><td>int</td><td>Footer rows (in-flight Suggestions work; Unsorted stays computed).</td></tr>
+  </table>
+
+  <h3>2. Circle header</h3>
+  <table><tr><th>Field</th><th>Type</th><th>Used for</th></tr>
+  <tr><td>path[] {id, name}</td><td>array</td><td>Breadcrumb. When a circle has two parents, use the first and show "+1 more path" (assumption).</td></tr>
+  <tr><td>purpose</td><td>string (1 line)</td><td>Under the name. Falls back to the first line of notes.</td></tr>
+  <tr><td>digest.generated_at, digest.text</td><td>unix, string</td><td>"Briefing from 2 days ago". Older than 7 days shows in warning colour. Refresh = <code>POST /api/circles/:id/digest</code> (only on click; no auto-run on open).</td></tr>
+  <tr><td>focus.circle_id</td><td>int | null</td><td>Focus switch and the top bar. URL: <code>#/circles/:id</code>; Focus in app state, Esc exits.</td></tr>
+  <tr><td>stale</td><td>bool + days_since_activity</td><td>"No activity in 30 days. Archive?" banner. Archive = <code>PATCH archived=true</code>.</td></tr>
+  </table>
+
+  <h3>3. Sections</h3>
+  <table><tr><th>Section</th><th>Fields</th></tr>
+  <tr><td>Needs you</td><td><code>items[] {kind: overdue|maybe_done|awaiting_reply|mention, rank, task_id?, chat_jid?, message_id?, title, who, when, late_days?, proof?}</code>. Server ranks (overdue 3 &gt; maybe done 2.8 &gt; awaiting 2.5 &gt; due today 2 &gt; mention 1). Max 7 shown, then "Show all N".</td></tr>
+  <tr><td>Tasks</td><td>Same Task object as the Tasks page (<code>kind, maybe_done, proof, items[], due_at, asked_at, from, to, chat_jid, circle_ids[], source_circle_id</code>). <code>source_circle_id</code> = which sub-circle it came from, for the "in MoFA" tag when rolled up. Counts per kind. <code>unclassified_count</code> + the shared people names for the hint.</td></tr>
+  <tr><td>Meetings</td><td><code>upcoming[]</code> (next 14 days), <code>recent[]</code> (last 30 days), <code>no_time_count</code> + list on demand. Each: <code>id, title, start_at, people_count, tasks_count, source</code>.</td></tr>
+  <tr><td>Chats</td><td><code>active[]</code> (a message in 14 days) and <code>quiet[]</code>. Each: <code>jid, name, is_group, last_at, last_text, unread, messages_7d, via: group|fully_in|manual</code>. Hidden chats never sent while locked.</td></tr>
+  <tr><td>People</td><td><code>fully_in[]</code> and <code>shared[]</code>. Each: <code>jid, name, avatar, role?, open_tasks, other_circles[] {id,name,color}</code> (shared only), <code>added_by: manual|group</code>.</td></tr>
+  <tr><td>Sub-circles</td><td><code>children[] {id, name, color, counts.needs_you, counts.open_tasks, next_meeting_at, chats_count}</code>.</td></tr>
+  </table>
+
+  <h3>4. Settings and People tabs (writes)</h3>
+  <ul>
+    <li><code>PATCH /api/circles/:id {name, color, purpose, keywords[], notes}</code> - saves on blur, shows "Saved".</li>
+    <li><code>POST/DELETE /api/circles/:id/members {type: group|contact|circle, jid|circle_id}</code> - adding a group adds only the group (decision 4).</li>
+    <li><code>POST /api/circles/:id/merge-into {target_id}</code>, <code>POST /api/circles/:id/merge-child {child_id}</code> - in-flight work; this design only calls it.</li>
+    <li><code>GET /api/chats/:jid/circles</code> → <code>{circles[], shared: bool, shared_count}</code> for the chat header chip; the picker writes members.</li>
+    <li><code>POST /api/tasks/:id/circle {circle_id}</code> - manual pin, from task detail and from the "unsorted" hint.</li>
+  </ul>
+</div>
+
+<script>
+/* ===================== DATA ===================== */
+const CIRCLES=[
+ {id:1,name:'OneStudio',color:'#ef4444',parent:null,purpose:'The company. Everything OneStudio runs.'},
+ {id:2,name:'ID8',color:'#f59e0b',parent:1,purpose:'Product studio for government clients.'},
+ {id:3,name:'Sentra',color:'#10b981',parent:2,purpose:'Sentra platform: build, hosting and support.'},
+ {id:4,name:'MoFA',color:'#22c55e',parent:3,purpose:'Sentra rollout for the Ministry of Foreign Affairs.'},
+ {id:5,name:'xSpace',color:'#06b6d4',parent:1,purpose:'Co-working space and community.'},
+ {id:6,name:'Midad',color:'#0ea5e9',parent:1,purpose:'Arabic content platform.'},
+ {id:7,name:'BIV',color:'#3b82f6',parent:null,purpose:'Investment vehicle and its companies.'},
+ {id:8,name:'ZOD',color:'#6366f1',parent:7,purpose:'ZOD operations and hiring.'},
+ {id:9,name:'Balance',color:'#14b8a6',parent:null,purpose:'Consulting contract with Balance.'},
+ {id:10,name:'Agentic Transformation',color:'#8b5cf6',parent:null,purpose:'AI agents program for clients.'},
+ {id:11,name:'TaxFlow',color:'#eab308',parent:null,purpose:'Tax filing product idea.',stale:47},
+ {id:12,name:'ثمانون',color:'#ec4899',parent:null,purpose:''}
+];
+const RECENT=[4,9,10];
+const ALAA_CIRCLES=['OneStudio','ID8','Sentra','MoFA','BIV','ZOD','Balance','Agentic Transformation','xSpace','Midad','Management','CVB','Salla','RevXAI','Sumud','TaxFlow','Sopify'];
+const TASKS=[
+ {id:'t1',c:4,kind:'asked_by_me',title:'تسليم التصميم لعبدالعزيز بعد متابعة المصمم',who:'Abdulaziz Mofa',dir:'To',asked:'20 Nov',items:['متابعة المصمم وإرسال التصميم لعبدالعزيز','مشاركة ملاحظات عبدالعزيز على التصميم مع صالح'],due:'Due 21 Nov · 7 days late',late:true,chat:'c3'},
+ {id:'t2',c:4,kind:'on_me',title:'تسريب مفاتيح Gemini على مشاريع Sentra (MOFA): فحص وتواصل مع جوجل',who:'Amer Hamdan',dir:'From',asked:'24 Nov',items:['جمع المعلومات وإرسالها لعلي','خطة rotation كاملة للمفاتيح'],maybe:true,proof:'Amer sent a screenshot of the new keys in "Sentra Dev" · 27 Nov',chat:'c2'},
+ {id:'t3',c:4,kind:'on_me',title:'إصدار وكالة من الشركة للمعقب بدل الخطاب',who:'Mohammed Selim',dir:'From',asked:'26 Nov',items:['تجهيز صيغة الوكالة'],chat:'c1'},
+ {id:'t4',c:4,kind:'on_me',title:'ملف خطة عمل الفريق للفيز 2 (التوزيع، on call، أولويات وتقييم المهام)',who:'Amer Hamdan',dir:'From',asked:'22 Nov',items:['تجهيز ملف الخطة ومشاركته مع محمد','آلية التوزيع بين المسارين'],chat:'c2'},
+ {id:'t5',c:4,kind:'asked_by_me',title:'مراجعة صلاحيات حسابات الوزارة على Sentra',who:'Nidal Egypt',dir:'To',asked:'25 Nov',items:['قائمة الحسابات الحالية'],chat:'c1'},
+ {id:'t6',c:4,kind:'team_client',title:'مراجعة عقد الاستضافة مع فريق الوزارة',who:'Nidal Egypt → Alaa Saqer',dir:'',asked:'23 Nov',items:['ملاحظات القسم القانوني'],chat:'c1'},
+ {id:'t7',c:9,kind:'on_me',title:'سكوب أوف ورك الاستشارات لعقد Balance',who:'Mohammed Selim',dir:'From',asked:'21 Nov',items:['مسودة نطاق العمل','إرسال النسخة النهائية'],maybe:true,proof:'You sent "Balance SOW v3.pdf" in "Balance × OneStudio" · 27 Nov',chat:'c6'},
+ {id:'t8',c:9,kind:'asked_by_me',title:'تأكيد موعد ورشة الاستشارات الأولى',who:'Mohammed Selim',dir:'To',asked:'26 Nov',items:[],chat:'c6'},
+ {id:'t9',c:3,kind:'on_me',title:'تحديث بيئة الاختبار قبل إطلاق Sentra 2.1',who:'Amer Hamdan',dir:'From',asked:'25 Nov',items:['ترحيل قاعدة البيانات'],chat:'c2'},
+ {id:'t10',c:2,kind:'asked_by_me',title:'عرض سعر ID8 لمشروع البوابة',who:'Alaa Saqer',dir:'To',asked:'24 Nov',items:[],chat:'c9'},
+ {id:'t11',c:8,kind:'on_me',title:'مقابلات مطوري ZOD هذا الأسبوع',who:'Mohammed Selim',dir:'From',asked:'25 Nov',items:['3 مرشحين'],chat:'c7'},
+ {id:'t12',c:10,kind:'on_me',title:'Agent pilot plan for the client workshop',who:'Alaa Saqer',dir:'From',asked:'26 Nov',items:['Use cases list','Pilot scope'],chat:'c8'},
+ {id:'t13',c:1,kind:'team_client',title:'Odoo: عقد التشغيل مع نضال',who:'Nidal Egypt → Alaa Saqer',dir:'',asked:'27 Nov',items:[],chat:'c9'}
+];
+const NEEDS=[
+ {c:4,kind:'overdue',task:'t1',title:'تسليم التصميم لعبدالعزيز بعد متابعة المصمم',m:'Asked by me · to Abdulaziz Mofa · 7 days late'},
+ {c:4,kind:'maybe',task:'t2',title:'تسريب مفاتيح Gemini على مشاريع Sentra (MOFA)',m:'Looks done: Amer sent a screenshot · 27 Nov'},
+ {c:4,kind:'reply',chat:'c3',title:'Abdulaziz Mofa',m:'3 h ago · "طيب ممتاز، متى نستلم التصميم؟"'},
+ {c:4,kind:'reply',chat:'c1',title:'MoFA × OneStudio',m:'Nidal Egypt: "Can we close the hosting contract this week?" · 5 h ago'},
+ {c:4,kind:'mention',chat:'c2',title:'Sentra Dev',m:'Amer Hamdan: "@Mohammed please approve the key rotation" · yesterday'},
+ {c:9,kind:'maybe',task:'t7',title:'سكوب أوف ورك الاستشارات لعقد Balance',m:'Looks done: you sent "Balance SOW v3.pdf" · 27 Nov'},
+ {c:9,kind:'reply',chat:'c6',title:'Balance × OneStudio',m:'Mohammed Selim: "تمام، ننتظر النسخة النهائية" · 1 day ago'},
+ {c:8,kind:'reply',chat:'c7',title:'ZOD Hiring',m:'2 h ago · "المرشح الثاني متاح الأحد"'},
+ {c:10,kind:'mention',chat:'c8',title:'Agentic Transformation',m:'Alaa Saqer: "@Mohammed can you share the deck?" · 4 h ago'}
+];
+const MEETINGS=[
+ {id:'m1',c:4,when:'up',d:'1',w:'Mon',time:'14:00',title:'Nidal × Alaa Saqer – Odoo contractual arrangement call',m:'Mon 1 Dec · 14:00 · 3 people'},
+ {id:'m2',c:4,when:'up',d:'2',w:'Tue',time:'10:00',title:'MoFA weekly sync',m:'Tue 2 Dec · 10:00 · 6 people'},
+ {id:'m3',c:4,when:'past',d:'25',w:'Nov',title:'Sentra phase 2 review with MoFA',m:'Tue 25 Nov · 45 min · 3 tasks made'},
+ {id:'m4',c:4,when:'past',d:'18',w:'Nov',title:'Hosting contract – legal call',m:'Tue 18 Nov · 30 min · 1 task made'},
+ {id:'m5',c:4,when:'none',title:'MoFA design handover (notes only)',m:'No time set · Read AI notes'},
+ {id:'m6',c:4,when:'none',title:'Voice note: rotation plan',m:'No time set'},
+ {id:'m7',c:9,when:'up',d:'3',w:'Wed',time:'11:00',title:'Balance consulting kickoff',m:'Wed 3 Dec · 11:00 · 4 people'},
+ {id:'m8',c:3,when:'past',d:'24',w:'Nov',title:'Sentra 2.1 release plan',m:'Mon 24 Nov · 1 h'},
+ {id:'m9',c:10,when:'up',d:'4',w:'Thu',time:'16:00',title:'Agent pilot workshop',m:'Thu 4 Dec · 16:00 · 8 people'}
+];
+const CHATS=[
+ {id:'c1',c:4,name:'MoFA × OneStudio',group:true,active:true,last:'Nidal Egypt: Can we close the hosting contract this week?',when:'5 h',unread:3,col:'#22c55e'},
+ {id:'c2',c:4,name:'Sentra Dev',group:true,active:true,last:'Amer Hamdan: الصورة فيها المفاتيح الجديدة',when:'yesterday',unread:0,col:'#10b981'},
+ {id:'c3',c:4,name:'Abdulaziz Mofa',group:false,active:true,last:'طيب ممتاز، متى نستلم التصميم؟',when:'3 h',unread:1,col:'#0ea5e9',fully:true},
+ {id:'c4',c:4,name:'MoFA Procurement',group:true,active:false,last:'تم استلام الفاتورة',when:'21 days',unread:0,col:'#64748b'},
+ {id:'c5',c:4,name:'MoFA Design',group:true,active:false,last:'Final files are in the drive',when:'40 days',unread:0,col:'#64748b'},
+ {id:'c6',c:9,name:'Balance × OneStudio',group:true,active:true,last:'Mohammed Selim: تمام، ننتظر النسخة النهائية',when:'1 day',unread:0,col:'#14b8a6'},
+ {id:'c7',c:8,name:'ZOD Hiring',group:true,active:true,last:'المرشح الثاني متاح الأحد',when:'2 h',unread:2,col:'#6366f1'},
+ {id:'c8',c:10,name:'Agentic Transformation',group:true,active:true,last:'Alaa Saqer: @Mohammed can you share the deck?',when:'4 h',unread:5,col:'#8b5cf6'},
+ {id:'c9',c:null,name:'Alaa Saqer',group:false,active:true,last:'تمام، نرتب مع نضال',when:'1 h',unread:0,col:'#f97316',shared:17}
+];
+const PEOPLE=[
+ {c:4,name:'Abdulaziz Mofa',col:'#0ea5e9',fully:true,m:'MoFA project lead · 1 open task',chat:'c3'},
+ {c:4,name:'Nidal Egypt',col:'#a855f7',fully:true,m:'In 2 groups of this circle · 2 open tasks',chat:'c1'},
+ {c:4,name:'Amer Hamdan',col:'#10b981',fully:false,others:['Sentra','ID8'],m:'2 open tasks',chat:'c2'},
+ {c:4,name:'Alaa Saqer',col:'#f97316',fully:false,others:ALAA_CIRCLES.filter(n=>n!=='MoFA'),m:'1 open task here',chat:'c9'},
+ {c:4,name:'Mohammed Selim',col:'#3b82f6',fully:false,others:['Balance','ZOD'],m:'1 open task here',chat:'c1'},
+ {c:9,name:'Mohammed Selim',col:'#3b82f6',fully:false,others:['MoFA','ZOD'],m:'2 open tasks here',chat:'c6'},
+ {c:8,name:'Mohammed Selim',col:'#3b82f6',fully:false,others:['MoFA','Balance'],m:'1 open task here',chat:'c7'},
+ {c:10,name:'Alaa Saqer',col:'#f97316',fully:false,others:ALAA_CIRCLES.filter(n=>n!=='Agentic Transformation'),m:'1 open task here',chat:'c9'}
+];
+const KIND_LABEL={on_me:'On me',asked_by_me:'Asked by me',team_client:'Team'};
+
+/* ===================== STATE ===================== */
+const S={circle:4,tab:'home',panel:null,focus:null,includeSub:true,kind:'on_me',state:'normal',phone:false,phoneView:'home',q:'',menu:false,dlg:null,picker:false,expanded:{1:true,2:true,3:true,7:true},fold:{},color:null};
+const byId=id=>CIRCLES.find(c=>c.id===id);
+const kids=id=>CIRCLES.filter(c=>c.parent===id);
+function desc(id){let r=[id];kids(id).forEach(k=>r=r.concat(desc(k.id)));return r}
+function scope(id){return S.includeSub?desc(id):[id]}
+function inScope(arr,id){const sc=scope(id);return arr.filter(x=>sc.includes(x.c))}
+function counts(id){const sc=desc(id);return{needs:NEEDS.filter(n=>sc.includes(n.c)).length,open:TASKS.filter(t=>sc.includes(t.c)).length,meet:(MEETINGS.filter(m=>sc.includes(m.c)&&m.when==='up')[0]||{}).w||''}}
+function path(id){const r=[];let c=byId(id);while(c){r.unshift(c);c=c.parent?byId(c.parent):null}return r}
+const esc=s=>String(s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+const ini=n=>n.split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
+const I={
+ chat:'<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+ at:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>',
+ circles:'<svg viewBox="0 0 24 24"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg>',
+ cal:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+ task:'<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></svg>',
+ search:'<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
+ plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+ more:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
+ x:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+ back:'<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
+ refresh:'<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
+ gear:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 13.6H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.7 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10.4 3V3a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 17 4.7l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
+};
+
+/* ===================== RENDER ===================== */
+function rail(){
+ const it=(ic,l,on,c,grey)=>`<a href="#" class="${on?'on':''}" ${on?'aria-current="page"':''}>${I[ic]}<span>${l}</span>${c?`<span class="cnt ${grey?'grey':''}">${c}</span>`:''}</a>`;
+ return `<nav class="rail" aria-label="Main">${it('chat','Chats')}${it('at','Mentions',0,'99+')}<hr>${it('circles','Circles',1)}${it('cal','Meetings',0,'9',1)}${it('task','Tasks',0,'72')}</nav>`;
+}
+function treeRow(c,depth,showCar=true){
+ const k=kids(c.id),cn=counts(c.id),on=S.circle===c.id,ex=S.expanded[c.id];
+ return `<div role="treeitem" aria-selected="${on}" ${k.length?`aria-expanded="${!!ex}"`:''}>
+  <button class="trow ${on?'on':''}" data-act="go" data-id="${c.id}" style="padding-inline-start:${8+depth*16}px">
+   <span class="car ${ex?'x':''}" ${k.length&&showCar?`data-act="tog" data-id="${c.id}" aria-label="${ex?'Fold':'Unfold'} ${esc(c.name)}"`:''}>${k.length&&showCar?'▶':''}</span>
+   <span class="cdot" style="background:${c.color}"></span><span class="nm"><bdi>${esc(c.name)}</bdi></span>
+   <span class="cnts">${cn.needs?`<span class="pill needs" title="${cn.needs} need you">${cn.needs}</span>`:''}${cn.open?`<span class="pill open" title="${cn.open} open tasks">${cn.open}</span>`:''}${cn.meet?`<span class="pill meet" title="Next meeting">${cn.meet}</span>`:''}</span>
+  </button></div>${ex&&showCar?k.map(x=>treeRow(x,depth+1)).join(''):''}`;
+}
+function side(){
+ const q=S.q.trim().toLowerCase();
+ let body;
+ if(q){
+  const hits=CIRCLES.filter(c=>c.name.toLowerCase().includes(q));
+  body=`<div class="sec">${hits.length} found</div>`+(hits.length?hits.map(c=>`${treeRow(c,0,false)}<div style="font-size:11.5px;color:var(--n400);padding:0 0 4px 32px">${path(c.id).slice(0,-1).map(p=>esc(p.name)).join(' › ')||'Top level'}</div>`).join(''):`<div style="padding:8px;color:var(--n300);font-size:13px">No circle called "${esc(S.q)}". <button class="link" data-act="dlg" data-v="new">Make a new circle</button></div>`);
+ } else {
+  body=`<div class="sec">Recent</div>${RECENT.map(id=>treeRow(byId(id),0,false)).join('')}
+  <div class="sec">All circles</div><div role="tree" aria-label="Circles">${CIRCLES.filter(c=>!c.parent).map(c=>treeRow(c,0)).join('')}</div>`;
+ }
+ return `<aside class="side ${S.phone&&S.phoneView!=='tree'?'hide':''}" aria-label="Circles">
+  <div class="side-h"><h1>Circles</h1><button class="iconbtn" data-act="dlg" data-v="new" aria-label="New circle" title="New circle">${I.plus}</button></div>
+  <div class="search">${I.search}<input id="q" placeholder="Search circles" value="${esc(S.q)}" aria-label="Search circles"></div>
+  <div class="legend"><span><span class="pill needs">2</span> need you</span><span><span class="pill open">5</span> open tasks</span><span>Mon = next meeting</span></div>
+  <div class="tree">${body}</div>
+  <div class="side-foot">
+   <button class="trow"><span class="car"></span><span class="nm">Suggestions</span><span class="pill open">4</span></button>
+   <button class="trow"><span class="car"></span><span class="nm">Unsorted chats</span><span class="pill open">59</span></button>
+  </div></aside>`;
+}
+function header(c){
+ const p=path(c.id), old=c.id===11;
+ return `<div class="crumbs">${S.phone?`<button class="btn sm backbtn" data-act="phoneTree">${I.back.replace('<svg','<svg width="14" height="14" style="stroke:currentColor;fill:none;stroke-width:2"')} Circles</button>`:''}
+   ${p.length>1?p.slice(0,-1).map(x=>`<button data-act="go" data-id="${x.id}" dir="auto">${esc(x.name)}</button><span class="sep">›</span>`).join('')+`<span aria-current="page">${esc(c.name)}</span>`:'<span>Top level</span>'}</div>
+  <div class="hd"><span class="sw" style="background:${c.color}"></span>
+   <div class="grow"><h2 dir="auto">${esc(c.name)}</h2><div class="purpose" dir="auto">${c.purpose?esc(c.purpose):'<span style="color:var(--n400)">No purpose yet. <button class="link" data-act="tab" data-v="settings">Add one line</button></span>'}</div></div>
+   <div class="acts">
+    <button class="switch" role="switch" aria-checked="${S.focus===c.id}" data-act="focus"><span class="tr"></span>Focus</button>
+    <button class="iconbtn" data-act="menu" aria-label="More actions" aria-haspopup="menu" aria-expanded="${S.menu}">${I.more}</button>
+   </div></div>
+  ${S.menu?`<div class="menu" role="menu" style="top:88px;inset-inline-end:28px">
+   <button role="menuitem" data-act="tab" data-v="settings">Settings</button>
+   <button role="menuitem" data-act="toast" data-v="Export started. The file goes to Downloads.">Export</button>
+   <button role="menuitem" data-act="dlg" data-v="merge">Merge into…</button><hr>
+   <button role="menuitem" data-act="dlg" data-v="delete" style="color:var(--red)">Delete circle</button></div>`:''}
+  ${c.purpose||old?`<div class="brief ${old?'old':''}"><span>${old?'Briefing from 11 Sep · it is old':'Briefing from 2 days ago'}</span><span>·</span><button class="link" data-act="toast" data-v="Making a new briefing. It takes about 30 seconds.">${old?'Make a new one':'Refresh'}</button><span>·</span><button class="link" data-act="toast" data-v="Briefing opens in the side panel.">Read briefing</button></div>`:''}
+  <div class="tabs" role="tablist">
+   ${['home','people','settings'].map(t=>`<button role="tab" aria-selected="${S.tab===t}" data-act="tab" data-v="${t}">${{home:'Home',people:'People',settings:'Settings'}[t]}</button>`).join('')}
+  </div>`;
+}
+function skel(){return `<section class="blk"><div class="skel" style="height:18px;width:120px;margin-bottom:10px"></div>${[1,2,3].map(()=>'<div class="skel" style="height:58px;margin-bottom:6px"></div>').join('')}</section><section class="blk"><div class="skel" style="height:18px;width:90px;margin-bottom:10px"></div>${[1,2,3,4].map(()=>'<div class="skel" style="height:72px;margin-bottom:6px"></div>').join('')}</section><p style="color:var(--n400);font-size:12.5px">Loading MoFA…</p>`}
+function originTag(x,c){return x.c!==c.id?`<span class="from" dir="auto">in ${esc(byId(x.c).name)}</span>`:''}
+function fold(key,label,n,content){const o=S.fold[key];return `<button class="fold" data-act="fold" data-v="${key}" aria-expanded="${!!o}"><span class="car ${o?'x':''}">▶</span>${label} (${n})</button>${o?content:''}`}
+function taskRow(t,c){
+ return `<div class="task ${S.panel==='task:'+t.id?'sel':''}" data-act="open" data-v="task:${t.id}" role="button" tabindex="0">
+  <span class="chk" aria-hidden="true"></span>
+  <div style="flex:1;min-width:0"><div class="t"><span dir="auto">${esc(t.title)}</span>${t.maybe?'<span class="badge maybe">Maybe done</span>':''}</div>
+  ${t.items.length?`<ul>${t.items.slice(0,2).map(i=>`<li dir="auto">${esc(i)}</li>`).join('')}</ul>`:''}
+  <div class="meta">${t.dir?`<span>${t.dir} <span class="who" dir="auto">${esc(t.who)}</span></span>`:`<span class="who" dir="auto">${esc(t.who)}</span>`}<span>Asked ${t.asked}</span>${t.due?`<span class="${t.late?'late':''}">${t.due}</span>`:''}${originTag(t,c)}</div></div></div>`;
+}
+function home(c){
+ if(S.state==='loading')return skel();
+ if(c.id===12)return `<div class="empty"><h3>Nothing in this circle yet</h3><p>Add a group or a person. Their chats, tasks and meetings will show here.</p><p style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn pri" data-act="dlg" data-v="addgroup">Add a group</button><button class="btn" data-act="dlg" data-v="addperson">Add a person</button></p><p style="font-size:12.5px;color:var(--n400)">Or <button class="link" data-act="dlg" data-v="delete">delete this circle</button> if you do not need it.</p></div>`;
+ const k=kids(c.id);
+ const needs=inScope(NEEDS,c.id), tasks=inScope(TASKS,c.id), meets=inScope(MEETINGS,c.id), chats=inScope(CHATS,c.id);
+ let h='';
+ if(c.stale)h+=`<div class="banner" role="status"><span class="t"><b>No activity in ${c.stale} days.</b> No new messages, tasks or meetings. Archive this circle?</span><button class="btn sm pri" data-act="toast" data-v="TaxFlow archived. Undo">Archive</button><button class="btn sm" data-act="toast" data-v="OK. We will ask again in 30 days.">Keep it</button></div>`;
+ if(k.length)h+=`<div style="margin-top:14px"><button class="switch" role="switch" aria-checked="${S.includeSub}" data-act="sub"><span class="tr"></span>Include sub-circles (${desc(c.id).length-1})</button></div>`;
+ // Needs you
+ h+=`<section class="blk" aria-labelledby="h-needs"><div class="bh"><h3 id="h-needs">Needs you</h3><span class="n">${needs.length}</span></div>`;
+ h+=needs.length?needs.map(n=>`<div class="need" role="button" tabindex="0" data-act="open" data-v="${n.task?'task:'+n.task:'chat:'+n.chat}">
+   <span class="why ${n.kind}">${{overdue:'Overdue',maybe:'Maybe done',reply:'Waiting for you',mention:'Mention'}[n.kind]}</span>
+   <div class="body"><div class="t" dir="auto">${esc(n.title)}</div><div class="m"><bdi>${esc(n.m)}</bdi> ${originTag(n,c)}</div></div>
+   <div class="act">${n.kind==='maybe'?'<button class="btn sm pri" data-act="toast" data-v="Marked done. Undo">Yes, done</button>':n.kind==='overdue'?'<button class="btn sm" data-act="toast" data-v="Reminder sent to Abdulaziz Mofa.">Remind</button>':'<button class="btn sm">Reply</button>'}</div></div>`).join(''):`<p style="color:var(--n400);margin:0">Nothing needs you here. Good.</p>`;
+ h+='</section>';
+ // Tasks
+ const kc=kind=>tasks.filter(t=>t.kind===kind).length;
+ const shown=tasks.filter(t=>t.kind===S.kind);
+ h+=`<section class="blk" aria-labelledby="h-tasks"><div class="bh"><h3 id="h-tasks">Tasks</h3><span class="n">${tasks.length} open</span><span class="sp"></span><button class="link" data-act="toast" data-v="Opens Tasks with the ${esc(c.name)} filter on.">Open in Tasks</button></div>
+  <div class="seg" role="group" aria-label="Task kind" style="margin-bottom:8px">${['on_me','asked_by_me','team_client'].map(k2=>`<button aria-pressed="${S.kind===k2}" data-act="kind" data-v="${k2}">${KIND_LABEL[k2]}<span class="c">${kc(k2)}</span></button>`).join('')}</div>
+  ${[4,9,10,1,2,3].includes(c.id)?`<div class="hint">3 tasks from shared chats (Alaa Saqer, Mohammed Selim) are not sorted into a circle yet.<button class="link" data-act="toast" data-v="Opens Tasks › Unsorted.">Sort them</button></div>`:''}
+  ${shown.length?shown.map(t=>taskRow(t,c)).join(''):`<p style="color:var(--n400);margin:4px 0">No open tasks ${S.kind==='on_me'?'on you':S.kind==='asked_by_me'?'asked by you':'for the team'} here.</p>`}</section>`;
+ // Meetings
+ const up=meets.filter(m=>m.when==='up'),past=meets.filter(m=>m.when==='past'),none=meets.filter(m=>m.when==='none');
+ const mrow=m=>`<div class="row" role="button" tabindex="0" data-act="open" data-v="meet:${m.id}">${m.d?`<div class="date"><div class="w">${m.w}</div><div class="d">${m.d}</div></div>`:'<div class="date"><div class="w">—</div></div>'}<div class="body"><div class="t" dir="auto">${esc(m.title)}</div><div class="m">${esc(m.m)} ${originTag(m,c)}</div></div></div>`;
+ h+=`<section class="blk" aria-labelledby="h-meet"><div class="bh"><h3 id="h-meet">Meetings</h3><span class="sp"></span><button class="link" data-act="toast" data-v="Opens Meetings with the ${esc(c.name)} filter on.">Open in Meetings</button></div>
+  ${meets.length?`<div class="list"><div class="sec" style="padding-top:4px">Next 14 days</div>${up.length?up.map(mrow).join(''):'<p style="color:var(--n400);margin:4px 10px 8px;font-size:13px">No meetings planned.</p>'}
+  <div class="sec">Last 30 days</div>${past.length?past.map(mrow).join(''):'<p style="color:var(--n400);margin:4px 10px 8px;font-size:13px">None.</p>'}
+  ${none.length?fold('none_'+c.id,'No time set',none.length,none.map(mrow).join('')):''}</div>`:'<p style="color:var(--n400);margin:0">No meetings in this circle yet.</p>'}</section>`;
+ // Chats
+ const act=chats.filter(x=>x.active),qu=chats.filter(x=>!x.active);
+ const crow=x=>`<div class="row" role="button" tabindex="0" data-act="open" data-v="chat:${x.id}"><span class="av" style="background:${x.col}">${x.group?'#':ini(x.name)}</span><div class="body"><div class="t" dir="auto">${esc(x.name)}</div><div class="m" dir="auto">${esc(x.last)}</div></div><div style="text-align:end;font-size:12px;color:var(--n400)">${x.when}${x.unread?`<div><span class="unread">${x.unread}</span></div>`:''}</div></div>`;
+ h+=`<section class="blk" aria-labelledby="h-chats"><div class="bh"><h3 id="h-chats">Chats</h3><span class="n">${act.length} active</span></div>
+  ${chats.length?`<div class="list">${act.map(crow).join('')}${qu.length?fold('quiet_'+c.id,'Quiet for 14+ days',qu.length,qu.map(crow).join('')):''}</div>`:'<p style="color:var(--n400);margin:0">No chats.</p>'}</section>`;
+ // People (short)
+ const ppl=PEOPLE.filter(p=>p.c===c.id);
+ if(ppl.length)h+=`<section class="blk"><div class="bh"><h3>People</h3><span class="n">${ppl.filter(p=>p.fully).length} only here · ${ppl.filter(p=>!p.fully).length} shared</span><span class="sp"></span><button class="link" data-act="tab" data-v="people">See all</button></div><div class="chips">${ppl.map(p=>`<button class="cchip" data-act="open" data-v="chat:${p.chat}"><span class="av" style="width:18px;height:18px;font-size:9px;background:${p.col}">${ini(p.name)}</span>${esc(p.name)}${p.fully?'':` <span style="color:var(--n400)">· ${p.others.length+1} circles</span>`}</button>`).join('')}</div></section>`;
+ // Sub-circles
+ if(k.length)h+=`<section class="blk"><div class="bh"><h3>Sub-circles</h3><span class="n">${k.length}</span></div><div class="subs">${k.map(x=>{const cn=counts(x.id);return `<button class="card" data-act="go" data-id="${x.id}"><div class="t"><span class="cdot" style="background:${x.color}"></span><span dir="auto">${esc(x.name)}</span></div><div class="m">${cn.needs?`<span style="color:var(--red);font-weight:600">${cn.needs} need you</span> · `:''}${cn.open} open tasks${cn.meet?` · next meeting ${cn.meet}`:''}${kids(x.id).length?` · ${kids(x.id).length} sub-circle`:''}</div></button>`}).join('')}</div></section>`;
+ return h;
+}
+function peopleTab(c){
+ const ppl=PEOPLE.filter(p=>p.c===c.id);
+ const prow=p=>`<div class="row" role="button" tabindex="0" data-act="open" data-v="chat:${p.chat}"><span class="av" style="background:${p.col}">${ini(p.name)}</span><div class="body"><div class="t" dir="auto">${esc(p.name)}</div><div class="m">${esc(p.m)}</div>${p.fully?'':`<div class="chips" style="margin-top:4px">${p.others.slice(0,4).map(n=>{const o=CIRCLES.find(x=>x.name===n);return `<span class="cchip" ${o?`data-act="go" data-id="${o.id}" role="link" tabindex="0"`:''}><span class="cdot" style="background:${o?o.color:'#94a3b8'}"></span>${esc(n)}</span>`}).join('')}${p.others.length>4?`<span class="cchip">+${p.others.length-4} more</span>`:''}</div>`}</div></div>`;
+ return `<section class="blk"><div class="bh"><h3>Only in this circle</h3><span class="n">${ppl.filter(p=>p.fully).length}</span></div>
+  <p style="margin:0 0 6px;font-size:12.5px;color:var(--n400)">They are only in groups of this circle, so their 1-to-1 chat, tasks and meetings belong here.</p>
+  <div class="list">${ppl.filter(p=>p.fully).map(prow).join('')||'<p style="margin:8px 10px;color:var(--n400)">Nobody.</p>'}</div></section>
+  <section class="blk"><div class="bh"><h3>Shared with other circles</h3><span class="n">${ppl.filter(p=>!p.fully).length}</span></div>
+  <p style="margin:0 0 6px;font-size:12.5px;color:var(--n400)">Their 1-to-1 chat belongs to no single circle. Each task from it is sorted one by one.</p>
+  <div class="list">${ppl.filter(p=>!p.fully).map(prow).join('')||'<p style="margin:8px 10px;color:var(--n400)">Nobody.</p>'}</div></section>`;
+}
+function settingsTab(c){
+ const cols=['#ef4444','#f59e0b','#22c55e','#14b8a6','#0ea5e9','#3b82f6','#8b5cf6','#ec4899'];
+ const sel=S.color||c.color;
+ const groups=CHATS.filter(x=>x.c===c.id&&x.group), man=PEOPLE.filter(p=>p.c===c.id&&p.fully).slice(0,1), k=kids(c.id);
+ return `<div class="form">
+  <div class="field"><label for="f-name">Name</label><input id="f-name" value="${esc(c.name)}" dir="auto"></div>
+  <div class="field"><label>Colour</label><div class="swatches" role="group" aria-label="Colour">${cols.map(x=>`<button aria-label="Colour ${x}" aria-pressed="${x===sel}" style="background:${x}" data-act="color" data-v="${x}"></button>`).join('')}</div></div>
+  <div class="field"><label for="f-p">Purpose</label><input id="f-p" value="${esc(c.purpose)}" placeholder="One line: what is this circle for?" dir="auto"><div class="help">Shown under the name. The AI also reads it when it sorts tasks.</div></div>
+  <div class="field"><label>Keywords</label><div class="kw">${c.id===4?'<span>MoFA</span><span>الخارجية</span><span>Sentra</span>':''}<input placeholder="Add a word, then Enter" aria-label="Add keyword"></div><div class="help">Words that mean a task belongs here. Helps the AI sort tasks from shared chats.</div></div>
+  <div class="field"><label for="f-n">Notes</label><textarea id="f-n" rows="3" dir="auto">${c.id===4?'Contract ends March 2027. Main contact: Abdulaziz Mofa.':''}</textarea></div>
+  <p style="font-size:12.5px;color:var(--n400);margin:-6px 0 0">Changes save when you leave a field.</p>
+  <div class="mem"><h3 style="margin:8px 0 0;font-size:15px">Members</h3>
+   <h4>Groups (${groups.length})<span class="sp"></span><button class="btn sm" data-act="dlg" data-v="addgroup">Add group</button></h4>
+   <div class="list">${groups.map(g=>`<div class="row"><span class="av" style="background:${g.col}">#</span><div class="body"><div class="t" dir="auto">${esc(g.name)}</div></div><button class="rm" data-act="toast" data-v="${esc(g.name)} removed from ${esc(c.name)}. Undo">Remove</button></div>`).join('')||'<p style="margin:8px 10px;color:var(--n400)">No groups.</p>'}</div>
+   <p style="font-size:12.5px;color:var(--n400);margin:4px 0 0">Adding a group adds only the group. People in it are counted from the group; they are not added one by one.</p>
+   <h4>People added by hand (${man.length})<span class="sp"></span><button class="btn sm" data-act="dlg" data-v="addperson">Add person</button></h4>
+   <div class="list">${man.map(p=>`<div class="row"><span class="av" style="background:${p.col}">${ini(p.name)}</span><div class="body"><div class="t">${esc(p.name)}</div></div><button class="rm">Remove</button></div>`).join('')||'<p style="margin:8px 10px;color:var(--n400)">Nobody.</p>'}</div>
+   <h4>Sub-circles (${k.length})<span class="sp"></span><button class="btn sm" data-act="dlg" data-v="new">New sub-circle</button></h4>
+   <div class="list">${k.map(x=>`<div class="row"><span class="cdot" style="background:${x.color}"></span><div class="body"><div class="t">${esc(x.name)}</div></div><button class="rm" data-act="dlg" data-v="mergechild">Merge into ${esc(c.name)}</button></div>`).join('')||'<p style="margin:8px 10px;color:var(--n400)">None.</p>'}</div>
+  </div>
+  <div><h3 style="margin:8px 0 8px;font-size:15px">Merge and delete</h3><div class="dz">
+   <div class="r"><span class="t">Move everything from ${esc(c.name)} into another circle, then remove ${esc(c.name)}.</span><button class="btn sm" data-act="dlg" data-v="merge">Merge into…</button></div>
+   <div class="r"><span class="t">Delete the circle. Chats, tasks and meetings stay; they lose this circle.</span><button class="btn sm danger" data-act="dlg" data-v="delete">Delete circle</button></div>
+  </div></div></div>`;
+}
+function panel(){
+ if(!S.panel)return '';
+ const [type,id]=S.panel.split(':');
+ const back=`<button class="iconbtn" data-act="close" aria-label="${S.phone?'Back':'Close'}" title="${S.phone?'Back':'Close (Esc)'}">${S.phone?I.back:I.x}</button>`;
+ if(type==='task'){
+  const t=TASKS.find(x=>x.id===id);const cc=byId(t.c);
+  const circ=[cc].concat(t.c===4?[]:[]);
+  return `<aside class="panel" aria-label="Task">
+   <div class="ph">${S.phone?back:''}<div class="grow"><div class="t" dir="auto">${esc(t.title)}</div><div style="margin-top:4px;display:flex;gap:6px;align-items:center;font-size:12px;color:var(--n400)"><span class="badge ${t.kind}">${KIND_LABEL[t.kind]}</span>${esc(t.who)} · Asked ${t.asked}</div></div>${S.phone?'':back}</div>
+   <div class="pb">
+    ${t.maybe?`<div class="proof"><b style="color:var(--maybe)">Maybe done</b><div dir="auto">${esc(t.proof)}</div><div class="img">Screenshot from the chat</div><div style="display:flex;gap:8px"><button class="btn sm pri" data-act="toast" data-v="Marked done. Undo">Yes, it is done</button><button class="btn sm" data-act="toast" data-v="Kept open.">Not yet</button></div></div>`:''}
+    <div class="kv"><span class="k">Who does it</span><span>${t.kind==='asked_by_me'?esc(t.who):'Me'}</span>
+     <span class="k">Status</span><span><select style="width:auto"><option>Open</option><option>Doing</option><option>Done</option></select></span>
+     <span class="k">Due</span><span class="${t.late?'late':''}" style="${t.late?'color:var(--red);font-weight:600':''}">${t.due||'No date'}</span>
+     <span class="k">Circle</span><span class="chips">${circ.map(x=>`<button class="cchip" data-act="go" data-id="${x.id}"><span class="cdot" style="background:${x.color}"></span>${esc(x.name)} ›</button>`).join('')}<button class="link" style="font-size:12.5px" data-act="picker">Edit circles</button></span>
+    </div>
+    <h4 style="margin:18px 0 6px;font-size:13px;color:var(--n300)">Items · 0 of ${t.items.length} done</h4>
+    ${t.items.map(i=>`<div style="display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--n800)"><span class="chk"></span><span dir="auto" style="flex:1">${esc(i)}</span><button class="link" style="font-size:12px" data-act="open" data-v="chat:${t.chat}">See message</button></div>`).join('')||'<p style="color:var(--n400)">No items.</p>'}
+    <h4 style="margin:18px 0 6px;font-size:13px;color:var(--n300)">Where it came from</h4>
+    <button class="link" data-act="open" data-v="chat:${t.chat}">Open ${esc(CHATS.find(x=>x.id===t.chat).name)} ›</button>
+   </div>
+   <div class="pf"><button class="btn pri" data-act="toast" data-v="Done. Undo">Done</button><button class="btn">Remind</button><span style="flex:1"></span><button class="btn">Not a task</button></div>
+   ${S.picker?picker(t.c):''}</aside>`;
+ }
+ if(type==='meet'){
+  const m=MEETINGS.find(x=>x.id===id);const cc=byId(m.c);
+  return `<aside class="panel" aria-label="Meeting"><div class="ph">${S.phone?back:''}<div class="grow"><div class="t" dir="auto">${esc(m.title)}</div><div style="font-size:12.5px;color:var(--n400);margin-top:2px">${esc(m.m)}</div></div>${S.phone?'':back}</div>
+  <div class="pb"><div class="kv"><span class="k">Circle</span><span class="chips"><button class="cchip" data-act="go" data-id="${cc.id}"><span class="cdot" style="background:${cc.color}"></span>${esc(cc.name)} ›</button><button class="link" style="font-size:12.5px" data-act="picker">Edit circles</button></span>
+   <span class="k">People</span><span>Nidal Egypt, Alaa Saqer, Me</span><span class="k">Join</span><span><button class="link">Google Meet link</button></span></div>
+   <h4 style="margin:18px 0 6px;font-size:13px;color:var(--n300)">Agenda</h4><ul style="margin:0;padding-inline-start:18px;font-size:13.5px"><li>Who signs the Odoo contract</li><li>Payment terms for phase 1</li><li dir="auto">موعد بدء التشغيل</li></ul>
+   <h4 style="margin:18px 0 6px;font-size:13px;color:var(--n300)">Tasks from this meeting</h4><p style="color:var(--n400);margin:0">None yet. Tasks show here after the notes arrive.</p></div>
+   <div class="pf"><button class="btn pri">Join</button><button class="btn">Add agenda item</button></div>${S.picker?picker(cc.id):''}</aside>`;
+ }
+ const ch=CHATS.find(x=>x.id===id);const cc=ch.c?byId(ch.c):null;
+ const chip=ch.shared?`<button class="circlechip" data-act="picker" title="This person is in ${ch.shared} circles">Shared · ${ch.shared} circles ▾</button>`:`<button class="circlechip" data-act="go" data-id="${cc.id}" title="Open ${esc(cc.name)}"><span class="cdot" style="background:${cc.color}"></span>${esc(cc.name)} ›</button>`;
+ return `<aside class="panel" aria-label="Chat">
+  <div class="chathd">${S.phone?back:''}<span class="av" style="background:${ch.col}">${ch.group?'#':ini(ch.name)}</span><div class="grow"><div class="t" dir="auto">${esc(ch.name)}</div><div style="display:flex;gap:6px;align-items:center;margin-top:2px">${chip}<button class="link" style="font-size:12px" data-act="picker">Edit circles</button></div></div>${S.phone?'':back}</div>
+  <div class="wall">
+   <div class="bub"><div class="who">Nidal Egypt</div><span dir="auto">Can we close the hosting contract this week?</span><div class="tm">10:12</div></div>
+   <div class="bub out"><span dir="auto">نعم، أرسل لي آخر نسخة وسأراجعها اليوم</span><div class="tm">10:20 ✓✓</div></div>
+   <div class="bub"><div class="who">Alaa Saqer</div><span dir="auto">تمام، نرتب مع نضال</span><div class="tm">11:02</div></div>
+  </div>
+  <div style="padding:6px 10px;border-top:1px solid var(--n800);font-size:12.5px;display:flex;gap:6px;align-items:center"><span class="badge on_me">2 open tasks</span><button class="link">See tasks</button></div>
+  <div class="composer"><input placeholder="Type a message" aria-label="Message"><button class="btn pri">Send</button></div>
+  ${S.picker?picker(cc?cc.id:null,ch.shared):''}</aside>`;
+}
+function picker(cur,shared){
+ const on=shared?CIRCLES.filter(c=>ALAA_CIRCLES.includes(c.name)).map(c=>c.id):[cur];
+ return `<div class="picker" role="dialog" aria-label="Edit circles"><div style="display:flex;align-items:center;margin-bottom:6px"><b style="flex:1;font-size:13px">Edit circles</b><button class="iconbtn" data-act="picker" aria-label="Close">${I.x}</button></div>
+ ${shared?'<p style="font-size:12px;color:var(--n400);margin:0 0 6px">Alaa is in these circles through groups. Her 1-to-1 chat is shared; tasks from it are sorted one by one.</p>':''}
+ <div class="search" style="margin:0 0 6px">${I.search}<input placeholder="Search circles" aria-label="Search circles"></div>
+ <div style="max-height:220px;overflow:auto">${CIRCLES.map(c=>`<label style="padding-inline-start:${6+(path(c.id).length-1)*14}px"><input type="checkbox" ${on.includes(c.id)?'checked':''}><span class="cdot" style="background:${c.color}"></span><span dir="auto">${esc(c.name)}</span></label>`).join('')}</div>
+ <p style="font-size:12px;color:var(--n400);margin:6px 0 0">The chip opens the circle. Changes here only add or remove.</p></div>`;
+}
+function dialog(){
+ if(!S.dlg)return '';
+ const c=byId(S.circle);
+ const t={merge:['Merge '+c.name+' into…','Pick the circle that keeps everything. '+c.name+' is removed after the merge.',`<div class="search" style="margin:8px 0">${I.search}<input placeholder="Search circles"></div>${CIRCLES.filter(x=>x.id!==c.id).slice(0,5).map(x=>`<button class="trow"><span class="cdot" style="background:${x.color}"></span><span class="nm">${esc(x.name)}</span></button>`).join('')}`,'Merge'],
+ delete:['Delete '+c.name+'?','Chats, tasks and meetings stay. They only lose this circle. You cannot undo this.','','Delete'],
+ mergechild:['Merge sub-circle into '+c.name+'?','Its groups, people and tasks move into '+c.name+'. The sub-circle is removed.','','Merge'],
+ addgroup:['Add a group to '+c.name,'Only the group is added, not every person in it.',`<div class="search" style="margin:8px 0">${I.search}<input placeholder="Search groups"></div>`,'Add'],
+ addperson:['Add a person to '+c.name,'Their 1-to-1 chat will belong to this circle.',`<div class="search" style="margin:8px 0">${I.search}<input placeholder="Search people"></div>`,'Add'],
+ new:['New circle','Give it a name. You can add groups after.',`<input placeholder="Name" style="margin:8px 0"><label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" style="width:auto" checked> Inside ${esc(c.name)}</label>`,'Create']}[S.dlg];
+ return `<div class="dlg-bg" data-act="dlgclose"><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(t[0])}" onclick="event.stopPropagation()"><h3 dir="auto">${esc(t[0])}</h3><p style="margin:0;color:var(--n300);font-size:13.5px">${esc(t[1])}</p>${t[2]}<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" data-act="dlgclose">Cancel</button><button class="btn ${S.dlg==='delete'?'danger':'pri'}" data-act="dlgclose">${t[3]}</button></div></div></div>`;
+}
+function render(){
+ const c=byId(S.circle);
+ const f=document.getElementById('frame');
+ f.className='frame'+(S.phone?' phone':'');
+ const body=S.tab==='home'?home(c):S.tab==='people'?peopleTab(c):settingsTab(c);
+ const fc=S.focus?byId(S.focus):null;
+ f.innerHTML=`${fc?`<div class="focusbar" role="status"><span class="dot" style="background:${fc.color}"></span><span>Focus: <b dir="auto">${esc(fc.name)}</b></span><span>·</span><button data-act="focus-exit">Exit</button><kbd>Esc</kbd></div>`:''}
+ <div class="app">${S.phone?'':rail()}${side()}
+  <main class="main ${S.phone&&S.phoneView==='tree'?'hide':''}"><div class="home"><div class="home-in">${header(c)}${body}</div></div>${panel()}</main></div>
+ <nav class="bottom" aria-label="Main"><a href="#">Chats</a><a href="#" class="on">Circles</a><a href="#">Meetings</a><a href="#">Tasks</a></nav>
+ ${dialog()}<div id="toast" role="status" aria-live="polite" style="position:absolute;bottom:${S.phone?64:16}px;left:50%;transform:translateX(-50%);z-index:60"></div>`;
+ const q=document.getElementById('q');
+ if(q){q.oninput=e=>{S.q=e.target.value;render();const n=document.getElementById('q');n.focus();n.setSelectionRange(n.value.length,n.value.length)}}
+ document.querySelectorAll('.mk button').forEach(b=>{const k=b.dataset.mk,v=b.dataset.v;let on=false;
+  if(k==='theme')on=document.documentElement.dataset.theme===v;
+  if(k==='phone')on=String(+S.phone)===v; if(k==='dir')on=document.documentElement.dir===v||(v==='ltr'&&!document.documentElement.dir);
+  if(k==='state')on=S.state===v; if(k==='go')on=S.circle===+v; b.setAttribute('aria-pressed',on)});
+}
+function toast(msg){const t=document.getElementById('toast');t.innerHTML=`<div style="background:#111b21;color:#e9edef;padding:8px 14px;border-radius:8px;font-size:13px;box-shadow:var(--shadow);white-space:nowrap">${esc(msg)}</div>`;clearTimeout(toast.t);toast.t=setTimeout(()=>t.innerHTML='',2600)}
+
+/* ===================== EVENTS ===================== */
+document.addEventListener('click',e=>{
+ const m=e.target.closest('[data-mk]');
+ if(m){const k=m.dataset.mk,v=m.dataset.v;
+  if(k==='theme')document.documentElement.dataset.theme=v;
+  if(k==='phone'){S.phone=v==='1';S.phoneView='home'}
+  if(k==='dir')document.documentElement.dir=v;
+  if(k==='state'){S.state=v;if(v==='normal')S.circle=4}
+  if(k==='go'){S.circle=+v;S.tab='home';S.panel=null;S.state='normal';S.phoneView='home'}
+  if(k==='open'){S.circle=4;S.state='normal';S.panel=v;S.picker=false}
+  render();return}
+ const a=e.target.closest('[data-act]');if(!a)return;
+ const act=a.dataset.act,v=a.dataset.v;
+ if(act==='tog'){e.stopPropagation();S.expanded[a.dataset.id]=!S.expanded[a.dataset.id];render();return}
+ if(act==='go'){const id=+a.dataset.id;if(S.circle!==id){S.circle=id;S.tab='home';S.panel=null;S.color=null}S.menu=false;S.picker=false;S.phoneView='home';S.q='';if(RECENT[0]!==id){RECENT.splice(RECENT.indexOf(id)>-1?RECENT.indexOf(id):RECENT.length,1);RECENT.unshift(id);RECENT.length=Math.min(RECENT.length,3)}}
+ if(act==='tab'){S.tab=v;S.menu=false;S.panel=null}
+ if(act==='menu')S.menu=!S.menu;
+ if(act==='focus')S.focus=S.focus===S.circle?null:S.circle;
+ if(act==='focus-exit')S.focus=null;
+ if(act==='sub')S.includeSub=!S.includeSub;
+ if(act==='kind')S.kind=v;
+ if(act==='fold')S.fold[v]=!S.fold[v];
+ if(act==='open'){if(e.target.closest('.act'))return;S.panel=v;S.picker=false}
+ if(act==='close'){S.panel=null;S.picker=false}
+ if(act==='picker'){e.stopPropagation();S.picker=!S.picker}
+ if(act==='color')S.color=v;
+ if(act==='dlg'){S.dlg=v;S.menu=false}
+ if(act==='dlgclose'){S.dlg=null}
+ if(act==='phoneTree')S.phoneView='tree';
+ render();
+ if(act==='toast')toast(v);
+});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&e.target.matches('[role=button][data-act]')){e.target.click();return}
+ if(e.key!=='Escape')return;
+ /* One Escape order: overlay (menu, picker, dialog) → side panel → Focus. Never two at once. */
+ if(S.dlg)S.dlg=null; else if(S.menu)S.menu=false; else if(S.picker)S.picker=false;
+ else if(S.panel)S.panel=null; else if(S.focus)S.focus=null; else return;
+ render();
+});
+render();
+</script>
+</body>
+</html>
