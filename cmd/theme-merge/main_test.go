@@ -75,3 +75,42 @@ func TestMergeKeepsOnMeAndTheBestFields(t *testing.T) {
 		t.Errorf("a second run still finds %d set(s)", n)
 	}
 }
+
+// The same title weeks apart is other work: no merge. Close in time: merge.
+func TestMergeOnlyCloseInTime(t *testing.T) {
+	st, err := db.NewStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer st.Close()
+	day := int64(24 * 3600)
+	base := int64(1790000000)
+	msg := func(id string, ts int64) {
+		if _, err := st.DB.Exec(`INSERT INTO messages (id, chat_jid, sender, timestamp) VALUES (?, ?, ?, ?)`,
+			id, alaa, alaa, ts); err != nil {
+			t.Fatalf("message: %v", err)
+		}
+	}
+	msg("A1", base)
+	msg("A2", base+26*day)
+	msg("A3", base+29*day)
+	a, _ := st.CreateTask(&db.Task{Title: "سكوب أوف ورك", OriginChatJID: alaa, OriginMessageID: "A1",
+		AssigneeJID: me, Kind: extract.DirOnMe, Description: "- one", ReviewStatus: db.ReviewPending})
+	b, _ := st.CreateTask(&db.Task{Title: "سكوب أوف ورك", OriginChatJID: alaa, OriginMessageID: "A2",
+		AssigneeJID: alaa, CreatorJID: me, Kind: extract.DirAskedByMe, Description: "- two", ReviewStatus: db.ReviewPending})
+	c, _ := st.CreateTask(&db.Task{Title: "سكوب أوف ورك", OriginChatJID: alaa, OriginMessageID: "A3",
+		AssigneeJID: me, Kind: extract.DirOnMe, Description: "- three", ReviewStatus: db.ReviewPending})
+
+	if _, err := Run(st.DB, true, io.Discard); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if g, _ := st.GetTask(a.ID); g == nil || len(extract.ItemLines(g.Description)) != 1 {
+		t.Errorf("the theme 26 days older must stay alone, got %+v", g)
+	}
+	if g, _ := st.GetTask(b.ID); g == nil || len(extract.ItemLines(g.Description)) != 2 {
+		t.Errorf("the two themes 3 days apart must merge into #%d, got %+v", b.ID, g)
+	}
+	if g, _ := st.GetTask(c.ID); g != nil {
+		t.Errorf("#%d should be merged", c.ID)
+	}
+}

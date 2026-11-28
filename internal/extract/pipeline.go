@@ -474,7 +474,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					target = similarTheme(known, title, spec.ChatJID, dir, owner)
 				}
 				if target == 0 && title != "" {
-					target = sameTitleTheme(known, title, spec.ChatJID, owner, isGroup)
+					target = sameTitleTheme(known, title, spec.ChatJID, owner, isGroup, firstItemTS(gItems))
 				}
 
 				fwd := map[string][2]string{}
@@ -555,7 +555,8 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				// this chunk already wrote. In a one-to-one chat a theme the
 				// model gave in two directions stays one theme: the first
 				// part makes it, the next parts join it.
-				themeID = sameTitleTheme(known, sv.th.Title, spec.ChatJID, sv.th.OwnerJID, isGroup)
+				themeID = sameTitleTheme(known, sv.th.Title, spec.ChatJID, sv.th.OwnerJID, isGroup,
+					firstItemTS(sv.th.Items))
 				sv.th.AttachTo = themeID
 			}
 			if themeID != 0 && !d.DryRun {
@@ -576,6 +577,9 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				for k := range known {
 					if known[k].ID == themeID {
 						known[k].Items = append(known[k].Items, texts...)
+						if ts := lastItemTS(sv.th.Items); ts > known[k].LastTS {
+							known[k].LastTS = ts
+						}
 					}
 				}
 				res.Attached++
@@ -596,6 +600,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				known = append(known, OpenTheme{
 					ID: themeID, Title: sv.th.Title, Items: texts,
 					ChatJID: spec.ChatJID, Direction: sv.th.Direction, AssigneeJID: sv.th.OwnerJID,
+					LastTS: lastItemTS(sv.th.Items),
 				})
 				// Watch the new task for completions in the rest of this run.
 				// A first run or a backfill reads weeks of messages at once:
@@ -982,8 +987,15 @@ func similarTheme(known []OpenTheme, title, chatJID, dir, owner string) int64 {
 // join two different pieces of work with the same person. We take that over
 // a second theme for the same work; review can still split it by hand. In a group the owner must match too: my own "عقد الصيانة" and my
 // request to Ali with the same title are two pieces of work.
+//
+// Time counts too: the new item (ts, its message time) must be within
+// TitleWindow of the theme's newest item. The model gives the same title to
+// different work weeks apart. Live case with Alaa: "سكوب أوف ورك الاستشارات
+// لعقد Balance" on 29 Sep (my scope of work, done 5 Oct) and again on
+// 25 Oct (a scope reference for Selim): two pieces of work. A zero time on
+// either side is not known, so it does not block.
 // 0 when there is none.
-func sameTitleTheme(known []OpenTheme, title, chatJID, owner string, isGroup bool) int64 {
+func sameTitleTheme(known []OpenTheme, title, chatJID, owner string, isGroup bool, ts int64) int64 {
 	key := TitleKey(title)
 	if key == "" {
 		return 0
@@ -992,12 +1004,54 @@ func sameTitleTheme(known []OpenTheme, title, chatJID, owner string, isGroup boo
 		if t.ChatJID != chatJID || TitleKey(t.Title) != key {
 			continue
 		}
+		if !WithinTitleWindow(ts, t.LastTS) {
+			continue
+		}
 		if isGroup && !(t.AssigneeJID == "" && owner == "") && !sameParty(t.AssigneeJID, owner) {
 			continue
 		}
 		return t.ID
 	}
 	return 0
+}
+
+// TitleWindow is how close in time two items must be for the same title
+// to make them one theme.
+const TitleWindow = 14 * 24 * 60 * 60
+
+// WithinTitleWindow says two message times (unix seconds) are within
+// TitleWindow. A zero time is not known and counts as within.
+func WithinTitleWindow(a, b int64) bool {
+	if a == 0 || b == 0 {
+		return true
+	}
+	d := a - b
+	if d < 0 {
+		d = -d
+	}
+	return d <= TitleWindow
+}
+
+// firstItemTS and lastItemTS are the oldest and newest message time of
+// the items (0 when none has a time).
+func firstItemTS(items []Verified) int64 {
+	var ts int64
+	for _, v := range items {
+		if v.Line.TS > 0 && (ts == 0 || v.Line.TS < ts) {
+			ts = v.Line.TS
+		}
+	}
+	return ts
+}
+
+func lastItemTS(items []Verified) int64 {
+	var ts int64
+	for _, v := range items {
+		if v.Line.TS > ts {
+			ts = v.Line.TS
+		}
+	}
+	return ts
 }
 
 // TitleKey is a title reduced to what makes two titles the same: lower case,
@@ -1042,7 +1096,10 @@ func openThemes(store *db.Store, chatJID string, me Self, isClient bool) []OpenT
 	rows, err := store.DB.Query(`
 		SELECT DISTINCT t.id, t.title, COALESCE(t.description,''),
 		       COALESCE(t.origin_chat_jid,''), COALESCE(t.assignee_jid,''),
-		       COALESCE(t.creator_jid,'')
+		       COALESCE(t.creator_jid,''),
+		       COALESCE((SELECT MAX(m.timestamp) FROM task_messages tm
+		                 JOIN messages m ON m.id = tm.message_id AND m.chat_jid = tm.chat_jid
+		                 WHERE tm.task_id = t.id AND tm.role IN ('origin', 'evidence')), 0)
 		FROM tasks t
 		LEFT JOIN task_circles tc ON tc.task_id = t.id
 		WHERE t.status IN ('open','in_progress') AND t.review_status != 'rejected'
@@ -1060,7 +1117,7 @@ func openThemes(store *db.Store, chatJID string, me Self, isClient bool) []OpenT
 	for rows.Next() {
 		var t OpenTheme
 		var desc, creator string
-		if rows.Scan(&t.ID, &t.Title, &desc, &t.ChatJID, &t.AssigneeJID, &creator) == nil {
+		if rows.Scan(&t.ID, &t.Title, &desc, &t.ChatJID, &t.AssigneeJID, &creator, &t.LastTS) == nil {
 			t.Items = ItemLines(desc)
 			switch {
 			case me.Is(t.AssigneeJID):
