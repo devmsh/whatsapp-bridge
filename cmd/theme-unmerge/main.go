@@ -156,12 +156,16 @@ func Run(conn, bk *sql.DB, pairs []pair, apply bool, out io.Writer) (int, error)
 			continue
 		}
 		var n int
-		conn.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id = ?`, p.Gone).Scan(&n)
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id = ?`, p.Gone).Scan(&n); err != nil {
+			return 0, fmt.Errorf("check #%d: %w", p.Gone, err)
+		}
 		if n > 0 {
 			fmt.Fprintf(out, "#%d/#%d gap %.1f days: #%d is already there, skip\n", p.Keep, p.Gone, days, p.Gone)
 			continue
 		}
-		conn.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id = ?`, p.Keep).Scan(&n)
+		if err := conn.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id = ?`, p.Keep).Scan(&n); err != nil {
+			return 0, fmt.Errorf("check #%d: %w", p.Keep, err)
+		}
 		if n == 0 {
 			fmt.Fprintf(out, "#%d/#%d gap %.1f days: kept #%d is gone, skip\n", p.Keep, p.Gone, days, p.Keep)
 			continue
