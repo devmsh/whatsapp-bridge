@@ -3,7 +3,7 @@ import type { Chat, Contact, Me, Task, TaskMessageLink } from '../api'
 // Small shared helpers for the Tasks page, the task detail and the chat
 // tasks panel. Plain functions, no React.
 
-export type TaskViewName = 'on_me' | 'asked_by_me' | 'team_client' | 'overdue' | 'maybe_done' | 'done' | 'rejected'
+export type TaskViewName = 'on_me' | 'asked_by_me' | 'team_client' | 'overdue' | 'maybe_done' | 'unsorted' | 'done' | 'rejected'
 export type TasksSelection = { kind: 'view'; view: TaskViewName } | { kind: 'circle'; id: number }
 export type GroupBy = 'date' | 'person' | 'chat' | 'circle'
 export type SortDir = 'newest' | 'oldest'
@@ -39,6 +39,12 @@ export const VIEW_TEXT: Record<TaskViewName, { title: string; hint: string; empt
     empty: 'Nothing to check.',
     emptyHint: 'When a chat may show a task is finished, it waits here for you.',
   },
+  unsorted: {
+    title: 'Unsorted',
+    hint: 'Open tasks that are not in any circle yet. Open one to put it in a circle.',
+    empty: 'Every open task is in a circle.',
+    emptyHint: 'A task the AI could not place in a circle waits here.',
+  },
   done: { title: 'Done', hint: 'Finished tasks.', empty: 'Nothing done yet.', emptyHint: 'Tasks you finish move here.' },
   rejected: {
     title: 'Not a task',
@@ -64,6 +70,9 @@ export const isOpen = (t: Task) => t.status === 'open' || t.status === 'in_progr
 export const now = () => Math.floor(Date.now() / 1000)
 export const isOverdue = (t: Task) => isOpen(t) && t.due_at > 0 && t.due_at < now()
 export const isMaybeDone = (t: Task) => isOpen(t) && !!t.maybe_done
+// isUnsorted: an open task that is in no circle (its own or rolled up).
+export const isUnsorted = (t: Task) =>
+  isOpen(t) && t.review_status !== 'rejected' && (t.circle_ids_all || t.circle_ids || []).length === 0
 export const requestedAt = (t: Task) => t.requested_at || t.created_at || 0
 // "New": made in the last 24 hours, asked in the last 2 days, and not acted
 // on yet. The ask date matters too: a rescan re-makes old tasks, and those
@@ -92,6 +101,8 @@ export function matchesView(t: Task, sel: TasksSelection, scope?: Set<number>): 
       return isOverdue(t)
     case 'maybe_done':
       return isMaybeDone(t)
+    case 'unsorted':
+      return isUnsorted(t)
     default:
       return isOpen(t) && t.kind === sel.view
   }

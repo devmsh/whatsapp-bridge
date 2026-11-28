@@ -14,7 +14,7 @@ import { ChatAvatar } from './ChatAvatar'
 import { DraftRepliesPopover } from './DraftReplies'
 import { DashboardModal } from './Dashboard'
 import { HideChatDialog } from './HideChatDialog'
-import { setUnlockToken } from '../hidden'
+import { hasAnyChatUnlock, isUnlocked, setUnlockToken } from '../hidden'
 import { ImageLightbox, type LightboxImage } from './ImageLightbox'
 import { ForwardPicker } from './ForwardPicker'
 import { EmojiPicker } from './EmojiPicker'
@@ -1712,7 +1712,11 @@ function Composer({
   useEffect(() => {
     if (!replyTo) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+      // A menu or dialog already used this press.
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        // Mark the press as used, so nothing else acts on it. Not while
+        // hidden chats are unlocked: then the app relock must still run.
+        if (!isUnlocked() && !hasAnyChatUnlock()) e.preventDefault()
         onClearReply?.()
       }
     }
@@ -1747,7 +1751,8 @@ function Composer({
   useEffect(() => {
     if (!editingMsg) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (!isUnlocked() && !hasAnyChatUnlock()) e.preventDefault()
         setText('')
         onClearEdit?.()
       }
@@ -2416,7 +2421,9 @@ function Composer({
   const showMicInsteadOfSend = !editingMsg && text.trim().length === 0 && !attachment
 
   return (
-    <div className="border-t border-neutral-800 px-4 py-3">
+    // data-escape-busy: a reply or an edit is open, so Escape belongs to
+    // the composer. The circle side panel and Focus step aside then.
+    <div className="border-t border-neutral-800 px-4 py-3" data-escape-busy={replyTo || editingMsg ? '' : undefined}>
       {error && <div className="mb-1 text-xs text-red-400">{error}</div>}
       {isRecording ? (
         <RecordingBar

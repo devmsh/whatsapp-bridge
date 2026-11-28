@@ -426,7 +426,19 @@ func (s *Server) handleCircleEntity(w http.ResponseWriter, r *http.Request, id i
 			return
 		}
 		members, _ := s.store.GetCircleMembers(id)
-		if members == nil {
+		// Hidden chats never show while locked (a hidden group or person
+		// in this circle is left out of the list).
+		if hide := s.lockedHiddenForms(r); len(hide) > 0 {
+			kept := members[:0]
+			for _, m := range members {
+				if m.MemberType != db.MemberCircle && hiddenRef(hide, m.MemberRef) {
+					continue
+				}
+				kept = append(kept, m)
+			}
+			members = kept
+		}
+		if len(members) == 0 {
 			members = []db.CircleMember{}
 		}
 		jsonOK(w, map[string]interface{}{"circle": c, "members": members})
@@ -531,4 +543,22 @@ func (s *Server) handleCircleChats(w http.ResponseWriter, r *http.Request, id in
 		return
 	}
 	jsonOK(w, map[string]interface{}{"chat_jids": jids})
+}
+
+// lockedHiddenForms gives every form (JID, LID/phone twin) of the hidden
+// chats when the request is locked. It is empty when the request is
+// unlocked, so nothing is filtered then.
+func (s *Server) lockedHiddenForms(r *http.Request) map[string]bool {
+	if s.isUnlocked(r) {
+		return nil
+	}
+	return s.store.HiddenChatForms()
+}
+
+// hiddenRef says a member ref (a JID, or bare phone digits) is a hidden chat.
+func hiddenRef(hide map[string]bool, ref string) bool {
+	if hide[ref] {
+		return true
+	}
+	return !strings.Contains(ref, "@") && hide[ref+"@s.whatsapp.net"]
 }

@@ -90,6 +90,16 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 500, err.Error())
 			return
 		}
+		// Hidden groups never show while locked (names, pickers).
+		if hide := s.lockedHiddenForms(r); len(hide) > 0 {
+			kept := groups[:0]
+			for _, g := range groups {
+				if !hide[g.JID] {
+					kept = append(kept, g)
+				}
+			}
+			groups = kept
+		}
 		if groups == nil {
 			groups = []db.Group{}
 		}
