@@ -3,20 +3,6 @@
 Ideas we decided not to do now. Top = most valuable next. One idea = one
 block. When an idea is done or dropped, delete its block.
 
-## Circles: next steps after the revamp
-Why: the circle home is live (2026-11-28). Not done yet:
-- Focus as a filter over the whole app (Chats, Tasks, Meetings, notifications; all 3 notification paths).
-- Archive a circle (there is no archive API; the stale banner only offers "Keep it").
-- "in <sub-circle>" source chip on rolled-up Needs-you rows (NeedItem has no circle field).
-- Tree rows: counts and the meeting day do not line up in a column; long names cut too early.
-- Chat side panel header is heavier than the mockup (extra title bar, tags, purpose line); on phone the message action strip stays after a tap.
-- Meetings date bar shows "Today" twice; a cleared composer may keep the saved draft.
-- A light counts endpoint for the tree (today about 10 home calls every 5 minutes).
-Where: web/src/explorer/circles/, internal/db/circle_home.go, MeetingsView.tsx, MessageThread.tsx.
-Size: M
-Added: 2026-11-28
-Depends on: nothing
-
 ## Files with an unclear name but no text inside
 Why: the file reader (2026-11-28) reads only the text layer. A scanned PDF has none, so it gets a 'skipped' row ("no text inside"). Old Excel `.xls` and `.zip` have no local reader. Some Arabic PDFs come out partly broken (bad font maps). Idea: render page 1 with `sips` to a JPEG and send it to the image describer (Haiku) when the text is empty or mostly broken.
 Where: `readDocument` in `internal/api/media_worker.go`, `internal/doctext/doctext.go`.
