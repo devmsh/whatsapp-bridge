@@ -1,6 +1,6 @@
 # Circles and Focus mode revamp: decisions and plan
 
-Date: 2026-11-28. Status: decided by the user, being built.
+Date: 2026-11-28. Status: built and live (main 24d8819); data cleanup applied.
 Full review (verdicts per place, evidence, screenshots): `REVIEW.md` in this folder.
 
 ## Scope (decided by the user, 2026-11-28)
