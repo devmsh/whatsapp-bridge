@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Chat, Circle, Contact, Group, Message, Tag, Task } from '../api'
+import type { Chat, Circle, Contact, Group, Me, Message, Tag, Task } from '../api'
 import type { MentionEntry } from './format'
 import { AdminSlideOver } from './AdminSlideOver'
 import { CirclePopover } from './CirclePopover'
@@ -30,7 +30,7 @@ export function FocusMode({
   chatDrafts,
   consumeChatDraft,
   allTasks,
-  ownJID,
+  me,
   initialManaging,
   onOpenChat,
   onExit,
@@ -60,7 +60,7 @@ export function FocusMode({
   chatDrafts: Record<string, string>
   consumeChatDraft: (jid: string) => void
   allTasks: Task[]
-  ownJID: string
+  me: Me | null
   initialManaging: boolean
   onOpenChat: (jid: string, draft?: string) => void
   onExit: () => void
@@ -237,10 +237,11 @@ export function FocusMode({
                     tasks={allTasks}
                     circles={circles}
                     chats={chats}
+                    contacts={contacts}
+                    me={me}
                     nameMap={nameMap}
-                    ownJID={ownJID}
                     onOpenTask={onOpenTask}
-                    onCreated={onTasksChanged}
+                    onOpenChat={onOpenChat}
                     onChanged={onTasksChanged}
                   />
                 </div>

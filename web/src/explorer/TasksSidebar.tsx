@@ -1,159 +1,119 @@
 import { useMemo } from 'react'
-import type { Circle, Task } from '../api'
+import type { Circle, Task, TaskCounts } from '../api'
+import { isOpen, RED_BADGE, type TaskViewName, type TasksSelection } from './taskUtil'
 
-// A "quick view" filter — the small saved views at the top of the sidebar.
-export type QuickView =
-  | 'open'        // all open + in_progress
-  | 'high'        // open + priority=high
-  | 'overdue'     // due_at < now, not done
-  | 'today'       // due_at within today
-  | 'mine'        // assigned to me (resolved via ownJID)
-  | 'recent'      // created in the last 24h
+export type { TasksSelection } from './taskUtil'
 
-// Selection type passed to onSelect — either a quick view OR a circle id.
-export type TasksSelection = { kind: 'view'; view: QuickView } | { kind: 'circle'; id: number }
+// The lists, in sidebar order. Overdue has a red count. Done and Not a task
+// show no count.
+const LISTS: { view: TaskViewName; label: string; short: string; dot: string; count?: keyof TaskCounts; red?: boolean }[] = [
+  { view: 'on_me', label: 'On me', short: 'On me', dot: '#00a884', count: 'on_me' },
+  { view: 'asked_by_me', label: 'Asked by me', short: 'Asked by me', dot: '#6366f1', count: 'asked_by_me' },
+  { view: 'team_client', label: 'Team (clients)', short: 'Team', dot: '#d97706', count: 'team_client' },
+  { view: 'overdue', label: 'Overdue', short: 'Overdue', dot: '#ef4444', count: 'overdue', red: true },
+  { view: 'done', label: 'Done', short: 'Done', dot: 'var(--color-neutral-600)' },
+  { view: 'rejected', label: 'Not a task', short: 'Not a task', dot: 'var(--color-neutral-600)' },
+]
 
-// TasksSidebar is the left rail when the Tasks tab is active. It shows quick
-// saved views with task counts plus per-circle counts, each clickable to
-// scope the main view.
+// circleCounts counts open tasks per circle (rejected ones left out).
+export function useCircleCounts(tasks: Task[]) {
+  return useMemo(() => {
+    const m = new Map<number, number>()
+    for (const t of tasks) {
+      if (t.review_status === 'rejected' || !isOpen(t)) continue
+      for (const id of t.circle_ids || []) m.set(id, (m.get(id) || 0) + 1)
+    }
+    return m
+  }, [tasks])
+}
+
+const same = (a: TasksSelection, b: TasksSelection) =>
+  a.kind === b.kind && (a.kind === 'circle' ? a.id === (b as { id: number }).id : a.view === (b as { view: string }).view)
+
+// TasksSidebar is the left column of the Tasks page.
 export function TasksSidebar({
   tasks,
+  counts,
   circles,
-  ownJID,
   selected,
   onSelect,
 }: {
   tasks: Task[]
+  counts: TaskCounts | null
   circles: Circle[]
-  ownJID: string
   selected: TasksSelection
   onSelect: (s: TasksSelection) => void
 }) {
-  const counts = useMemo(() => computeCounts(tasks, circles, ownJID), [tasks, circles, ownJID])
-
+  const byCircle = useCircleCounts(tasks)
+  const circleRows = circles
+    .map((c) => ({ c, n: byCircle.get(c.id) || 0 }))
+    .filter((r) => r.n > 0)
+    .sort((a, b) => b.n - a.n)
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
-      <Section label="Quick views">
+    <nav aria-label="Task lists" className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
+      {LISTS.map((l, i) => (
+        <div key={l.view}>
+          {i === 4 && <div className="mx-3 my-1.5 h-px bg-neutral-800" />}
+          <Row
+            label={l.label}
+            dot={l.dot}
+            count={l.count && counts ? counts[l.count] : 0}
+            red={l.red}
+            active={same(selected, { kind: 'view', view: l.view })}
+            onClick={() => onSelect({ kind: 'view', view: l.view })}
+          />
+        </div>
+      ))}
+      {circleRows.length > 0 && (
+        <h4 className="px-3 pb-1 pt-3 text-[11px] font-semibold text-neutral-500">Circles</h4>
+      )}
+      {circleRows.map(({ c, n }) => (
         <Row
-          label="All open"
-          icon="📋"
-          count={counts.view.open}
-          active={selected.kind === 'view' && selected.view === 'open'}
-          onClick={() => onSelect({ kind: 'view', view: 'open' })}
+          key={c.id}
+          label={c.name}
+          dot={c.color || '#737373'}
+          count={n}
+          active={same(selected, { kind: 'circle', id: c.id })}
+          onClick={() => onSelect({ kind: 'circle', id: c.id })}
         />
-        <Row
-          label="High priority"
-          icon="🔴"
-          count={counts.view.high}
-          active={selected.kind === 'view' && selected.view === 'high'}
-          onClick={() => onSelect({ kind: 'view', view: 'high' })}
-        />
-        <Row
-          label="Overdue"
-          icon="⏰"
-          count={counts.view.overdue}
-          danger
-          active={selected.kind === 'view' && selected.view === 'overdue'}
-          onClick={() => onSelect({ kind: 'view', view: 'overdue' })}
-        />
-        <Row
-          label="Due today"
-          icon="📅"
-          count={counts.view.today}
-          active={selected.kind === 'view' && selected.view === 'today'}
-          onClick={() => onSelect({ kind: 'view', view: 'today' })}
-        />
-        <Row
-          label="Assigned to me"
-          icon="👤"
-          count={counts.view.mine}
-          active={selected.kind === 'view' && selected.view === 'mine'}
-          onClick={() => onSelect({ kind: 'view', view: 'mine' })}
-        />
-        <Row
-          label="New today"
-          icon="✨"
-          count={counts.view.recent}
-          active={selected.kind === 'view' && selected.view === 'recent'}
-          onClick={() => onSelect({ kind: 'view', view: 'recent' })}
-        />
-      </Section>
-
-      <Section label="By circle">
-        {circles
-          .map((c) => ({ c, n: counts.byCircle.get(c.id) || 0 }))
-          .sort((a, b) => b.n - a.n)
-          .map(({ c, n }) => (
-            <Row
-              key={c.id}
-              label={c.name}
-              dotColor={c.color || '#737373'}
-              count={n}
-              active={selected.kind === 'circle' && selected.id === c.id}
-              onClick={() => onSelect({ kind: 'circle', id: c.id })}
-            />
-          ))}
-      </Section>
-    </div>
-  )
-}
-
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-        {label}
-      </div>
-      {children}
-    </div>
+      ))}
+    </nav>
   )
 }
 
 function Row({
   label,
-  icon,
-  dotColor,
+  dot,
   count,
   active,
-  danger,
+  red,
   onClick,
 }: {
   label: string
-  icon?: string
-  dotColor?: string
+  dot: string
   count: number
   active?: boolean
-  danger?: boolean
+  red?: boolean
   onClick: () => void
 }) {
   return (
     <button
       onClick={onClick}
+      aria-current={active ? 'page' : undefined}
       className={
-        'flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition ' +
-        (active ? 'bg-neutral-800 text-neutral-100' : 'text-neutral-300 hover:bg-neutral-900')
+        'flex w-full items-center gap-2 px-3 py-[7px] text-start text-[13.5px] transition ' +
+        (active ? 'bg-neutral-800 font-semibold text-neutral-100' : 'text-neutral-300 hover:bg-neutral-900')
       }
     >
-      {icon ? (
-        <span className="w-4 shrink-0 text-center">{icon}</span>
-      ) : (
-        <span
-          className="h-2.5 w-2.5 shrink-0 rounded-full"
-          style={{ backgroundColor: dotColor }}
-        />
-      )}
+      <span className="h-[9px] w-[9px] shrink-0 rounded-full" style={{ background: dot }} />
       <span dir="auto" className="min-w-0 flex-1 truncate">
         {label}
       </span>
       {count > 0 && (
         <span
           className={
-            'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ' +
-            (danger
-              ? 'bg-red-500/20 text-red-300'
-              : active
-                ? 'bg-neutral-700 text-neutral-200'
-                : 'bg-neutral-800 text-neutral-400')
+            'shrink-0 rounded-full px-[7px] py-px text-[11px] font-semibold ' +
+            (red ? RED_BADGE : active ? 'bg-neutral-700 text-neutral-200' : 'bg-neutral-800 text-neutral-400')
           }
         >
           {count}
@@ -163,35 +123,45 @@ function Row({
   )
 }
 
-// computeCounts derives every sidebar count from one pass over the task list.
-// Counts only consider tasks the user would actually see (review_status !=
-// rejected). "open" means status open or in_progress.
-function computeCounts(tasks: Task[], circles: Circle[], ownJID: string) {
-  const now = Math.floor(Date.now() / 1000)
-  const dayStart = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000)
-  const dayEnd = dayStart + 86400
-  const last24h = now - 86400
-
-  const v = { open: 0, high: 0, overdue: 0, today: 0, mine: 0, recent: 0 }
-  const byCircle = new Map<number, number>()
-  for (const c of circles) byCircle.set(c.id, 0)
-
-  for (const t of tasks) {
-    if (t.review_status === 'rejected') continue
-    const isOpen = t.status === 'open' || t.status === 'in_progress'
-
-    if (isOpen) v.open++
-    if (isOpen && t.priority === 'high') v.high++
-    if (isOpen && t.due_at > 0 && t.due_at < now) v.overdue++
-    if (isOpen && t.due_at >= dayStart && t.due_at < dayEnd) v.today++
-    if (isOpen && ownJID && t.assignee_jid === ownJID) v.mine++
-    if (t.created_at >= last24h) v.recent++
-
-    if (isOpen) {
-      for (const cid of t.circle_ids || []) {
-        byCircle.set(cid, (byCircle.get(cid) || 0) + 1)
-      }
-    }
+// TaskChips is the one-row version of the sidebar for a narrow window.
+// Circles come after the lists.
+export function TaskChips({
+  tasks,
+  counts,
+  circles,
+  selected,
+  onSelect,
+}: {
+  tasks: Task[]
+  counts: TaskCounts | null
+  circles: Circle[]
+  selected: TasksSelection
+  onSelect: (s: TasksSelection) => void
+}) {
+  const byCircle = useCircleCounts(tasks)
+  const chip = (key: string, label: string, n: number, sel: TasksSelection) => {
+    const on = same(selected, sel)
+    return (
+      <button
+        key={key}
+        onClick={() => onSelect(sel)}
+        aria-pressed={on}
+        className={
+          'shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs ' +
+          (on ? 'bg-emerald-600 font-semibold text-white' : 'bg-neutral-800 text-neutral-300')
+        }
+      >
+        <span dir="auto">{label}</span>
+        {n > 0 && <span className="ms-[3px] opacity-75">{n}</span>}
+      </button>
+    )
   }
-  return { view: v, byCircle }
+  return (
+    <div role="toolbar" aria-label="Task lists" className="flex gap-1.5 overflow-x-auto border-b border-neutral-800 px-3 py-2 [scrollbar-width:none]">
+      {LISTS.map((l) => chip(l.view, l.short, l.count && counts ? counts[l.count] : 0, { kind: 'view', view: l.view }))}
+      {circles
+        .filter((c) => (byCircle.get(c.id) || 0) > 0)
+        .map((c) => chip('c' + c.id, c.name, 0, { kind: 'circle', id: c.id }))}
+    </div>
+  )
 }

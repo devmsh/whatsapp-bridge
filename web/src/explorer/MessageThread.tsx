@@ -65,6 +65,9 @@ export function MessageThread({
   onSent,
   pendingJumpId,
   onJumpHandled,
+  openTaskCount = 0,
+  tasksPanelOpen = false,
+  onToggleTasksPanel,
 }: {
   jid: string
   chats: Chat[]
@@ -101,6 +104,11 @@ export function MessageThread({
    *  escape hatch" behaviour. */
   pendingJumpId?: { id: string; ts?: number } | null
   onJumpHandled?: () => void
+  /** Open tasks of this chat (made here or linked here), for the header pill. */
+  openTaskCount?: number
+  tasksPanelOpen?: boolean
+  /** Opens or closes the chat tasks panel. No pill without it. */
+  onToggleTasksPanel?: () => void
 }) {
   const [messages, setMessages] = useState<Message[]>([])
   // Protocol-level events scoped to this chat (disappearing-timer changes,
@@ -948,6 +956,27 @@ export function MessageThread({
                 header. Indigo so it doesn't collide with the amber clock
                 that means "self-destruct timer" and the emerald that means
                 "typing". */}
+            {/* Tasks pill: open tasks made in this chat or linked here.
+                Opens the chat tasks panel beside the thread. Hidden at 0. */}
+            {onToggleTasksPanel && openTaskCount > 0 && (
+              <button
+                onClick={onToggleTasksPanel}
+                aria-pressed={tasksPanelOpen}
+                title="Open tasks of this chat"
+                className={
+                  'flex shrink-0 items-center gap-1 rounded-full bg-[rgba(0,168,132,.14)] px-1.5 py-0.5 text-[10px] font-semibold text-[#00715a] transition hover:bg-[rgba(0,168,132,.24)] [[data-theme=dark]_&]:text-[#5eead4] ' +
+                  (tasksPanelOpen ? 'outline outline-[1.5px] outline-emerald-600' : '')
+                }
+              >
+                <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8" />
+                  <circle cx="2.8" cy="4.5" r=".7" fill="currentColor" />
+                  <circle cx="2.8" cy="8" r=".7" fill="currentColor" />
+                  <circle cx="2.8" cy="11.5" r=".7" fill="currentColor" />
+                </svg>
+                Tasks {openTaskCount}
+              </button>
+            )}
             {scheduledForChat.length > 0 && (
               <div className="relative">
                 <button
@@ -1032,7 +1061,7 @@ export function MessageThread({
               id: 'tasks',
               label: 'Tasks in this chat',
               icon: <span aria-hidden="true">✓</span>,
-              onClick: () => onOpenChatTasks(jid),
+              onClick: () => (onToggleTasksPanel ? onToggleTasksPanel() : onOpenChatTasks(jid)),
             },
             {
               id: 'search',
@@ -1432,7 +1461,9 @@ export function MessageThread({
             // After a fresh run, refresh tasks counter / show the chat tasks list.
             if (liveRunId) {
               onTasksChanged()
-              onOpenChatTasks(jid)
+              if (onToggleTasksPanel) {
+                if (!tasksPanelOpen) onToggleTasksPanel()
+              } else onOpenChatTasks(jid)
             }
             setLiveRunId(null)
           }}

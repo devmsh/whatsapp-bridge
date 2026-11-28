@@ -1,42 +1,49 @@
-import type { Chat, Circle, Task } from '../api'
+import type { Chat, Circle, Contact, Me, Task } from '../api'
 import { TasksView } from './TasksView'
 
-// FocusTasks is a thin wrapper over the live TasksView, scoped to a single
-// circle. TasksView already filters + renders a flat list when
-// selection.kind === 'circle' (see TasksView.tsx: filterByScope /
-// groupForRender), so no changes to TasksView are needed here.
+// FocusTasks is the Tasks list scoped to one circle, inside Focus mode.
+// A click opens the task on the Tasks page (onOpenTask), so Focus mode keeps
+// its own small layout.
 export function FocusTasks({
   circleId,
   tasks,
   circles,
   chats,
+  contacts,
+  me,
   nameMap,
-  ownJID,
   onOpenTask,
-  onCreated,
+  onOpenChat,
   onChanged,
 }: {
   circleId: number
   tasks: Task[]
   circles: Circle[]
   chats: Chat[]
+  contacts: Contact[]
+  me: Me | null
   nameMap: Map<string, string>
-  ownJID: string
   onOpenTask: (id: number) => void
-  onCreated: () => void
+  onOpenChat: (jid: string, draft?: string) => void
   onChanged: () => void
 }) {
   return (
     <TasksView
       selection={{ kind: 'circle', id: circleId }}
       tasks={tasks}
+      loaded
+      counts={null}
       circles={circles}
       chats={chats}
+      contacts={contacts}
       nameMap={nameMap}
-      ownJID={ownJID}
-      onOpenTask={onOpenTask}
-      onCreated={onCreated}
+      me={me}
+      version={0}
+      selectedTask={null}
+      onSelectTask={(id) => id != null && onOpenTask(id)}
       onChanged={onChanged}
+      onOpenChat={onOpenChat}
+      onOpenMessage={(jid) => onOpenChat(jid)}
     />
   )
 }
