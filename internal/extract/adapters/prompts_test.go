@@ -66,3 +66,17 @@ func TestCompletionCountsADeliveredFile(t *testing.T) {
 		}
 	}
 }
+
+// TestPromptsKeepTheNotYetAndHandOffRules — a mixed "done, but not yet"
+// message must not read as a completion, and a request handed off to a
+// coordinator is not the owner's reminder.
+func TestPromptsKeepTheNotYetAndHandOffRules(t *testing.T) {
+	if !strings.Contains(completionSystem, "A promise to do it later is not a\ncompletion") ||
+		!strings.Contains(completionSystem, "Read the WHOLE message") {
+		t.Error("the completion prompt lost its not-yet rule")
+	}
+	j := themeJudgeSystem(extract.JudgeInput{Items: []extract.JudgeItem{{Direction: extract.DirAskedByMe}}})
+	if !strings.Contains(j, "بالتنسيق مع X") {
+		t.Error("the judge prompt lost its hand-off rule")
+	}
+}

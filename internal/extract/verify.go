@@ -29,6 +29,7 @@ const (
 	RejectNotWork      RejectReason = "not_work"       // the second opinion said no
 	RejectNotMine      RejectReason = "not_mine"       // not on me, not asked by me
 	RejectUnknownTheme RejectReason = "unknown_theme"  // theme_id was not one we gave; made new
+	RejectHandedOff    RejectReason = "handed_off"     // I asked, and named someone else to follow up
 )
 
 // Verified is a proposal that survived checking, with the line it came from.
