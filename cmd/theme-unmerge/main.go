@@ -50,7 +50,13 @@ type link struct {
 	AddedAt         int64
 }
 
-type circle struct{ ID, AddedAt int64 }
+// circle is one task_circles row. Source and Confidence are 'legacy' / 0
+// when the backup is older than those columns.
+type circle struct {
+	ID, AddedAt int64
+	Source      string
+	Confidence  float64
+}
 
 // snap is one theme as the backup has it.
 type snap struct {
@@ -253,13 +259,17 @@ func load(bk *sql.DB, id int64) (snap, error) {
 		s.Links = append(s.Links, l)
 	}
 	lr.Close()
-	cr, err := bk.Query(`SELECT circle_id, added_at FROM task_circles WHERE task_id = ?`, id)
+	cq := `SELECT circle_id, added_at, 'legacy', 0 FROM task_circles WHERE task_id = ?`
+	if hasColumn(bk, "task_circles", "source") {
+		cq = `SELECT circle_id, added_at, source, confidence FROM task_circles WHERE task_id = ?`
+	}
+	cr, err := bk.Query(cq, id)
 	if err != nil {
 		return s, err
 	}
 	for cr.Next() {
 		var c circle
-		if err := cr.Scan(&c.ID, &c.AddedAt); err != nil {
+		if err := cr.Scan(&c.ID, &c.AddedAt, &c.Source, &c.Confidence); err != nil {
 			cr.Close()
 			return s, err
 		}
@@ -337,9 +347,16 @@ func split(tx *sql.Tx, keep, gone snap, p pair, cutoff int64) error {
 			return err
 		}
 	}
+	var hasSource int
+	tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('task_circles') WHERE name = 'source'`).Scan(&hasSource)
 	for _, c := range gone.Circles {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at)
-			SELECT ?, id, ? FROM circles WHERE id = ?`, p.Gone, c.AddedAt, c.ID); err != nil {
+		q, args := `INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at)
+			SELECT ?, id, ? FROM circles WHERE id = ?`, []any{p.Gone, c.AddedAt, c.ID}
+		if hasSource > 0 {
+			q, args = `INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at, source, confidence)
+			SELECT ?, id, ?, ?, ? FROM circles WHERE id = ?`, []any{p.Gone, c.AddedAt, c.Source, c.Confidence, c.ID}
+		}
+		if _, err := tx.Exec(q, args...); err != nil {
 			return err
 		}
 	}
@@ -413,4 +430,11 @@ func split(tx *sql.Tx, keep, gone snap, p pair, cutoff int64) error {
 		desc, keep.val("kind"), keep.val("assignee_jid"), keep.val("creator_jid"),
 		keep.val("due_at"), keep.val("priority"), keep.val("confidence"), time.Now().Unix(), p.Keep)
 	return err
+}
+
+// hasColumn reports whether table has column (false on any error).
+func hasColumn(d *sql.DB, table, column string) bool {
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n)
+	return n > 0
 }

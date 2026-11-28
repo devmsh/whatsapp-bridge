@@ -99,7 +99,7 @@ type HomePerson struct {
 	Name         string   `json:"name"`
 	CircleID     int64    `json:"circle_id,omitempty"` // the (sub-)circle they are fully in
 	Manual       bool     `json:"manual,omitempty"`    // added by hand
-	OtherCircles []string `json:"other_circles,omitempty"`
+	OtherCircles []string `json:"other_circles"`       // shared: the circles outside this tree; [] when fully in
 }
 
 // HomeDigest is the age of the circle's AI digest.
@@ -523,7 +523,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		}
 		if home != 0 {
 			p.People.FullyIn = append(p.People.FullyIn, HomePerson{JID: pp.Key, Name: d.s.PersonName(pp.Key),
-				CircleID: home, Manual: len(pp.Manual) > 0})
+				CircleID: home, Manual: len(pp.Manual) > 0, OtherCircles: []string{}})
 			continue
 		}
 		touches := false
@@ -542,6 +542,13 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 				seen[c] = true
 				others = append(others, m.Circles[c].Name)
 			}
+		}
+		if len(others) == 0 {
+			// Every circle of theirs is inside this tree (for example two
+			// sibling sub-circles): seen from here they are fully in it.
+			p.People.FullyIn = append(p.People.FullyIn, HomePerson{JID: pp.Key, Name: d.s.PersonName(pp.Key),
+				CircleID: id, OtherCircles: []string{}})
+			continue
 		}
 		sort.Strings(others)
 		p.People.Shared = append(p.People.Shared, HomePerson{JID: pp.Key, Name: d.s.PersonName(pp.Key), OtherCircles: others})

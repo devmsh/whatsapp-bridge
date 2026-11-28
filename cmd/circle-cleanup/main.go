@@ -10,7 +10,10 @@
 //	    the AI classifier with -ask, else unclassified). Manual links stay.
 //
 // It is a dry run by default: it prints what it would do and changes
-// nothing. -apply writes everything in one transaction. It never runs on its
+// nothing. The dry run (and -home) never opens the database for writing: it
+// takes a snapshot to a temp file (read-only connection, VACUUM INTO) and
+// works on that, so the startup migrations and the model-call log of -ask
+// land in the snapshot. -apply writes everything in one transaction. It never runs on its
 // own: run it after the user has approved the list.
 //
 //	go run ./cmd/circle-cleanup -db store/messages.db              # dry run
@@ -22,6 +25,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -37,6 +41,8 @@ import (
 	"whatsapp-bridge-v2/internal/circlecls"
 	"whatsapp-bridge-v2/internal/db"
 	"whatsapp-bridge-v2/internal/llmlog"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 func main() {
@@ -59,7 +65,16 @@ func run(args []string, w io.Writer) error {
 		return err
 	}
 
-	st, err := db.NewStore(*dbPath)
+	path := *dbPath
+	if !*apply {
+		snap, cleanup, err := snapshotDB(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		path = snap
+	}
+	st, err := db.NewStore(path)
 	if err != nil {
 		return err
 	}
@@ -255,6 +270,31 @@ func run(args []string, w io.Writer) error {
 	}
 	fmt.Fprintf(w, "\napplied: %d auto contacts removed, %d tasks recomputed\n", len(autos), len(plan))
 	return nil
+}
+
+// snapshotDB copies the database at path to a temp file through a read-only
+// connection, so path itself is never written. cleanup removes the copy.
+func snapshotDB(path string) (string, func(), error) {
+	if _, err := os.Stat(path); err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp("", "circle-cleanup-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	src, err := sql.Open("sqlite3", "file:"+path+"?mode=ro&_busy_timeout=5000")
+	if err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	defer src.Close()
+	out := filepath.Join(dir, "snapshot.db")
+	if _, err := src.Exec(`VACUUM INTO ?`, out); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("snapshot: %w", err)
+	}
+	return out, cleanup, nil
 }
 
 func printHome(w io.Writer, st *db.Store, list string) {

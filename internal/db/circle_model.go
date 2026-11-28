@@ -555,7 +555,12 @@ func (s *Store) FlattenCircleChats(circleID int64) ([]string, error) {
 		return []string{}, err
 	}
 	chats, err := s.CircleChats(m, circleID, true)
-	excluded := s.AIExcludedJIDs()
+	// With twins: a DM can come back in its other form (phone JID or @lid),
+	// and hidden_chats often holds only one of them.
+	excluded := map[string]bool{}
+	for _, j := range s.AIExcludedJIDsWithTwins() {
+		excluded[j] = true
+	}
 	jids := []string{}
 	for _, c := range chats {
 		if !excluded[c.JID] {
@@ -569,39 +574,53 @@ func (s *Store) FlattenCircleChats(circleID int64) ([]string, error) {
 
 // migrateCircleSources adds circle_members.source and task_circles.source /
 // confidence to an old database, and labels the rows that already exist.
-// It runs once: only when the column is missing.
+// Each table's steps run in one transaction, so a crash or a busy error in
+// the middle leaves the table as it was and the next start tries again.
+// It runs once per table: only when the column is missing.
 func migrateCircleSources(sqlDB *sql.DB) error {
-	has, err := tableHasColumn(sqlDB, "circle_members", "source")
+	ts := backfillTS(sqlDB)
+	if err := migrateInTx(sqlDB, "circle_members", []string{
+		`ALTER TABLE circle_members ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'`,
+		markAutoContactsSQL,
+	}, ts); err != nil {
+		return err
+	}
+	// Old rows: a link the old rule would make (circle of the chat, or of the
+	// owner or the DM person) stays 'legacy' (the default). Any other link
+	// was made on purpose, so it becomes 'manual'. The default is 'legacy'
+	// so code that does not know the column can never make a pin by mistake.
+	return migrateInTx(sqlDB, "task_circles", []string{
+		`ALTER TABLE task_circles ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'`,
+		`ALTER TABLE task_circles ADD COLUMN confidence REAL NOT NULL DEFAULT 0`,
+		markManualTaskCirclesSQL,
+	}, ts)
+}
+
+// migrateInTx runs steps in one transaction when table has no source
+// column yet. A step that has "?1" gets ts.
+func migrateInTx(sqlDB *sql.DB, table string, steps []string, ts int64) error {
+	tx, err := sqlDB.Begin()
 	if err != nil {
 		return err
 	}
-	if !has {
-		if _, err := sqlDB.Exec(`ALTER TABLE circle_members ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'`); err != nil {
-			return err
-		}
-		if _, err := sqlDB.Exec(markAutoContactsSQL, backfillTS(sqlDB)); err != nil {
-			return err
-		}
-	}
-	has, err = tableHasColumn(sqlDB, "task_circles", "source")
-	if err != nil {
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'source'`, table).Scan(&n); err != nil {
 		return err
 	}
-	if !has {
-		// Old rows: a link the old rule would make (circle of the chat, or
-		// of the owner or the DM person) is 'legacy'. Any other link was
-		// made on purpose, so it stays 'manual'.
-		for _, q := range []string{
-			`ALTER TABLE task_circles ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'`,
-			`ALTER TABLE task_circles ADD COLUMN confidence REAL NOT NULL DEFAULT 0`,
-			markLegacyTaskCirclesSQL,
-		} {
-			if _, err := sqlDB.Exec(q); err != nil {
-				return err
-			}
+	if n > 0 {
+		return nil
+	}
+	for _, q := range steps {
+		var args []any
+		if strings.Contains(q, "?1") {
+			args = append(args, ts)
+		}
+		if _, err := tx.Exec(q, args...); err != nil {
+			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // backfillTS is when the one-time "pull group people in as contacts"
@@ -615,18 +634,29 @@ func backfillTS(sqlDB *sql.DB) int64 {
 // markAutoContactsSQL: a contact member is 'auto' when it is a participant
 // of a group in the same circle AND it was added together with that group
 // (added_at within 2 seconds), or by the one-time backfill (?1, within 2
-// seconds of when it ran).
+// seconds of when it ran). The person can be stored in either form: a
+// participant is often only "<lid>@lid" with no phone while the contact row
+// is the phone JID, so the match also goes through contacts.lid.
 const markAutoContactsSQL = `UPDATE circle_members SET source = 'auto'
 	WHERE member_type = 'contact' AND EXISTS (
 		SELECT 1 FROM circle_members g
 		JOIN group_participants gp ON gp.group_jid = g.member_ref
 		WHERE g.circle_id = circle_members.circle_id AND g.member_type = 'group'
-		  AND (gp.jid = circle_members.member_ref OR gp.phone || '@s.whatsapp.net' = circle_members.member_ref)
+		  AND (gp.jid = circle_members.member_ref
+		       OR (gp.phone != '' AND gp.phone || '@s.whatsapp.net' = circle_members.member_ref)
+		       OR (gp.lid != '' AND gp.lid || '@lid' = circle_members.member_ref)
+		       OR EXISTS (SELECT 1 FROM contacts ct
+		          WHERE ct.lid != ''
+		            AND (ct.jid = circle_members.member_ref OR ct.lid || '@lid' = circle_members.member_ref)
+		            AND (gp.jid = ct.jid OR gp.jid = ct.lid || '@lid' OR gp.lid = ct.lid
+		                 OR (gp.phone != '' AND gp.phone || '@s.whatsapp.net' = ct.jid))))
 		  AND (ABS(g.added_at - circle_members.added_at) <= 2
 		       OR (?1 > 0 AND ABS(circle_members.added_at - ?1) <= 2)))`
 
-const markLegacyTaskCirclesSQL = `UPDATE task_circles SET source = 'legacy'
-	WHERE EXISTS (
+// markManualTaskCirclesSQL marks as 'manual' every old task link that the
+// old automatic rule would not make (see the migration).
+const markManualTaskCirclesSQL = `UPDATE task_circles SET source = 'manual'
+	WHERE NOT EXISTS (
 		SELECT 1 FROM tasks t JOIN circle_members cm ON cm.circle_id = task_circles.circle_id
 		WHERE t.id = task_circles.task_id AND (
 			(cm.member_type = 'group' AND cm.member_ref = t.origin_chat_jid)

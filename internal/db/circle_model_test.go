@@ -263,3 +263,202 @@ func TestTasksInCircleRollsUp(t *testing.T) {
 		t.Fatalf("links after recompute: %+v", got)
 	}
 }
+
+// dropSources turns a migrated database back into an old one, so the next
+// NewStore runs migrateCircleSources again.
+func dropSources(t *testing.T, raw *sql.DB) {
+	t.Helper()
+	for _, q := range []string{
+		`ALTER TABLE circle_members DROP COLUMN source`,
+		`ALTER TABLE task_circles DROP COLUMN source`,
+		`ALTER TABLE task_circles DROP COLUMN confidence`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+}
+
+// A participant stored only as "<lid>@lid" (no phone) is the same person as
+// a contact member stored as the phone JID: the match goes through
+// contacts.lid. Old task links the old rule would make are 'legacy', others
+// 'manual'.
+func TestMigrateContactSourcesLIDTwin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	st, err := db.NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := st.CreateCircle("A", "", "")
+	b, _ := st.CreateCircle("B", "", "")
+	tk, _ := st.CreateTask(&db.Task{Title: "t", OriginChatJID: "g@g.us"})
+	for _, q := range []string{
+		`INSERT INTO circle_members (circle_id, member_type, member_ref, added_at) VALUES (` + fmt.Sprint(a.ID) + `, 'group', 'g@g.us', 1000)`,
+		`INSERT INTO group_participants (group_jid, jid, phone) VALUES ('g@g.us', '110@lid', '')`,
+		`INSERT INTO contacts (jid, lid) VALUES ('10@s.whatsapp.net', '110')`,
+		`INSERT INTO circle_members (circle_id, member_type, member_ref, added_at) VALUES (` + fmt.Sprint(a.ID) + `, 'contact', '10@s.whatsapp.net', 1001)`,
+		`INSERT INTO circle_members (circle_id, member_type, member_ref, added_at) VALUES (` + fmt.Sprint(a.ID) + `, 'contact', '11@s.whatsapp.net', 1001)`,
+		fmt.Sprintf(`INSERT INTO task_circles (task_id, circle_id) VALUES (%d, %d), (%d, %d)`, tk.ID, a.ID, tk.ID, b.ID),
+	} {
+		if _, err := st.DB.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	dropSources(t, st.DB)
+	st.Close()
+
+	st, err = db.NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	want := map[string]string{"10@s.whatsapp.net": "auto", "11@s.whatsapp.net": "manual"}
+	ms, _ := st.GetCircleMembers(a.ID)
+	for _, m := range ms {
+		if m.MemberType == db.MemberContact && want[m.MemberRef] != m.Source {
+			t.Errorf("%s: source %q, want %q", m.MemberRef, m.Source, want[m.MemberRef])
+		}
+	}
+	links := map[int64]string{}
+	for _, l := range st.TaskCircleLinks(tk.ID) {
+		links[l.CircleID] = l.Source
+	}
+	if links[a.ID] != db.LinkLegacy || links[b.ID] != db.LinkManual {
+		t.Errorf("task links = %v, want A legacy, B manual", links)
+	}
+}
+
+// A failed step leaves the table as it was, so the next start tries again
+// instead of skipping the labelling for good.
+func TestMigrateCircleSourcesIsAtomic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	st, err := db.NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := st.CreateCircle("A", "", "")
+	st.DB.Exec(`INSERT INTO circle_members (circle_id, member_type, member_ref, added_at) VALUES (?, 'group', 'g@g.us', 1000)`, a.ID)
+	st.DB.Exec(`INSERT INTO group_participants (group_jid, jid, phone) VALUES ('g@g.us', '17@lid', '7')`)
+	st.DB.Exec(`INSERT INTO circle_members (circle_id, member_type, member_ref, added_at) VALUES (?, 'contact', '7@s.whatsapp.net', 1000)`, a.ID)
+	dropSources(t, st.DB)
+	if _, err := st.DB.Exec(`CREATE TRIGGER fail_update BEFORE UPDATE ON circle_members BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if st, err := db.NewStore(path); err == nil {
+		st.Close()
+		t.Fatal("NewStore should fail while the update fails")
+	}
+	raw, _ := sql.Open("sqlite3", path)
+	var n int
+	raw.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('circle_members') WHERE name = 'source'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("source column was added although the labelling failed")
+	}
+	raw.Exec(`DROP TRIGGER fail_update`)
+	raw.Close()
+	st, err = db.NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if man, auto := st.ContactSourceCounts(); man != 0 || auto != 1 {
+		t.Fatalf("after retry: manual %d auto %d", man, auto)
+	}
+}
+
+// A DM hidden in one form (the phone JID) must not come back through its
+// other form (@lid) in the circle chat list the AI jobs use.
+func TestFlattenCircleChatsDropsHiddenTwin(t *testing.T) {
+	f := newModelFixture(t)
+	f.st.DB.Exec(`INSERT OR REPLACE INTO contacts (jid, lid) VALUES (?, ?)`, f.p1, "9966511111111")
+	before, _ := f.st.FlattenCircleChats(f.a.ID)
+	if !contains(before, f.p1LID) {
+		t.Fatalf("fixture: p1's @lid DM not in A: %v", before)
+	}
+	if err := f.st.HideChat(f.p1); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := f.st.FlattenCircleChats(f.a.ID)
+	if contains(after, f.p1LID) || contains(after, f.p1) {
+		t.Fatalf("hidden DM still in A: %v", after)
+	}
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+// A person whose circles are all inside the home's tree (two sibling
+// sub-circles) is fully in it, not "shared" with no other circle. A shared
+// person always has other_circles in the JSON.
+func TestCircleHomeSiblingSubsAreFullyIn(t *testing.T) {
+	f := newModelFixture(t)
+	c2, _ := f.st.CreateCircle("C2", "", "")
+	if err := f.st.AddCircleMember(f.p.ID, db.MemberCircle, fmt.Sprint(c2.ID)); err != nil {
+		t.Fatal(err)
+	}
+	p7 := "966577777777@s.whatsapp.net"
+	addGroup(t, f.st, f.c.ID, "gC7@g.us", p7)
+	addGroup(t, f.st, c2.ID, "gC2@g.us", p7)
+	// p7 is also in A's group, so from A they are shared with P's tree.
+	addGroup(t, f.st, f.a.ID, "gA7@g.us", p7)
+
+	h, err := f.st.CircleHome(f.p.ID, db.HomeOptions{Subs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From P: p7 touches C, C2 (inside) and A (outside) -> shared with A.
+	found := false
+	for _, s := range h.People.Shared {
+		if len(s.OtherCircles) == 0 {
+			t.Errorf("shared person %s has no other circle", s.JID)
+		}
+		if s.JID == p7 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("p7 not shared from P: %+v", h.People)
+	}
+
+	// Without the A group, every circle of p7 is inside P: fully in.
+	f.st.DB.Exec(`DELETE FROM circle_members WHERE member_ref = 'gA7@g.us'`)
+	h, err = f.st.CircleHome(f.p.ID, db.HomeOptions{Subs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range h.People.Shared {
+		if s.JID == p7 {
+			t.Fatalf("p7 listed as shared with no other circle: %+v", s)
+		}
+	}
+	in := false
+	for _, s := range h.People.FullyIn {
+		if s.JID == p7 && s.CircleID == f.p.ID && s.OtherCircles != nil {
+			in = true
+		}
+	}
+	if !in {
+		t.Fatalf("p7 not fully in P: %+v", h.People.FullyIn)
+	}
+}
+
+// A task stored on a sub-circle lists the parent in circle_ids_all, so the
+// Tasks page can count it the same way the circle home does.
+func TestTaskCircleIDsAllRollsUp(t *testing.T) {
+	f := newModelFixture(t)
+	task, _ := f.st.CreateTask(&db.Task{Title: "in C"})
+	db.SetTaskCircleLinks(f.st.DB, task.ID, []db.TaskCircleLink{{CircleID: f.c.ID, Source: db.LinkChat}})
+	got, _ := f.st.GetTask(task.ID)
+	want := []int64{f.p.ID, f.c.ID}
+	sort.Slice(want, func(i, j int) bool { return want[i] < want[j] })
+	if !reflect.DeepEqual(got.CircleIDsAll, want) || !reflect.DeepEqual(got.CircleIDs, []int64{f.c.ID}) {
+		t.Fatalf("circle_ids %v, circle_ids_all %v, want %v", got.CircleIDs, got.CircleIDsAll, want)
+	}
+}

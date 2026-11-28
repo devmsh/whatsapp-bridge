@@ -375,7 +375,7 @@ CREATE TABLE IF NOT EXISTS task_circles (
     task_id    INTEGER NOT NULL,
     circle_id  INTEGER NOT NULL,
     added_at   INTEGER NOT NULL DEFAULT 0,
-    source     TEXT    NOT NULL DEFAULT 'manual',
+    source     TEXT    NOT NULL DEFAULT 'legacy', -- never 'manual': old code must not pin by mistake
     confidence REAL    NOT NULL DEFAULT 0,
     PRIMARY KEY (task_id, circle_id),
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,5 +83,44 @@ func TestApply(t *testing.T) {
 	links := st.TaskCircleLinks(task)
 	if len(links) != 1 || links[0].CircleID != a || links[0].Source != db.LinkChat {
 		t.Fatalf("links %+v", links)
+	}
+}
+
+// An old database (no source columns yet) must stay old after a dry run:
+// the startup migrations run on a snapshot, never on the real file.
+func TestDryRunDoesNotMigrate(t *testing.T) {
+	path, _, _ := seed(t)
+	raw, err := sql.Open("sqlite3", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`ALTER TABLE circle_members DROP COLUMN source`,
+		`ALTER TABLE task_circles DROP COLUMN source`,
+		`ALTER TABLE task_circles DROP COLUMN confidence`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	cols := func() int {
+		var n int
+		raw.QueryRow(`SELECT (SELECT COUNT(*) FROM pragma_table_info('circle_members') WHERE name = 'source')
+			+ (SELECT COUNT(*) FROM pragma_table_info('task_circles') WHERE name IN ('source','confidence'))`).Scan(&n)
+		return n
+	}
+	defer raw.Close()
+	var out bytes.Buffer
+	if err := run([]string{"-db", path}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"-db", path, "-home", "1"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if n := cols(); n != 0 {
+		t.Fatalf("dry run migrated the real database (%d new columns)", n)
+	}
+	if !strings.Contains(out.String(), "dry run: nothing changed") {
+		t.Fatalf("no dry run output:\n%s", out.String())
 	}
 }

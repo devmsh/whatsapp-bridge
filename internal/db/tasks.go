@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -56,6 +57,11 @@ type Task struct {
 	RequestedAt  int64   `json:"requested_at"`
 	MessageCount int     `json:"message_count"`        // computed
 	CircleIDs    []int64 `json:"circle_ids,omitempty"` // computed
+	// CircleIDsAll is CircleIDs plus every circle above them. Only the leaf
+	// circle is stored; a task of a sub-circle also belongs to its parents.
+	// A circle view filters on this so its count matches the circle home
+	// (and ?circle=&subs=1).
+	CircleIDsAll []int64 `json:"circle_ids_all,omitempty"` // computed
 	// CircleLinks are the same circles with how each link was made.
 	CircleLinks []TaskCircleLink `json:"circle_links,omitempty"`
 	// Computed for the UI: names of the people and the origin chat, and the
@@ -163,6 +169,8 @@ func (s *Store) GetTask(id int64) (*Task, error) {
 	s.DB.QueryRow(`SELECT COUNT(*) FROM task_messages WHERE task_id = ?`, id).Scan(&t.MessageCount)
 	t.CircleLinks = s.TaskCircleLinks(id)
 	t.CircleIDs = linkIDs(t.CircleLinks)
+	g, _ := s.LoadCircleGraph()
+	t.CircleIDsAll = withAncestors(g, t.CircleIDs)
 	one := []Task{*t}
 	s.enrichTasks(one)
 	*t = one[0]
@@ -183,10 +191,12 @@ func (s *Store) scanTaskList(rows *sql.Rows) ([]Task, error) {
 		return out, err
 	}
 	// enrich counts + circles
+	g, _ := s.LoadCircleGraph()
 	for i := range out {
 		s.DB.QueryRow(`SELECT COUNT(*) FROM task_messages WHERE task_id = ?`, out[i].ID).Scan(&out[i].MessageCount)
 		out[i].CircleLinks = s.TaskCircleLinks(out[i].ID)
 		out[i].CircleIDs = linkIDs(out[i].CircleLinks)
+		out[i].CircleIDsAll = withAncestors(g, out[i].CircleIDs)
 	}
 	s.enrichTasks(out)
 	return out, nil
@@ -428,6 +438,27 @@ func linkIDs(links []TaskCircleLink) []int64 {
 	for _, l := range links {
 		out = append(out, l.CircleID)
 	}
+	return out
+}
+
+// withAncestors returns ids plus every circle above them, sorted, no
+// repeats. With no graph it is ids.
+func withAncestors(g *CircleGraph, ids []int64) []int64 {
+	if g == nil || len(ids) == 0 {
+		return ids
+	}
+	set := map[int64]bool{}
+	for _, id := range ids {
+		set[id] = true
+		for a := range g.Ancestors(id) {
+			set[a] = true
+		}
+	}
+	out := make([]int64, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }
 
