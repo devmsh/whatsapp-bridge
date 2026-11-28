@@ -92,9 +92,12 @@ export function useCircleCounts(circles: Circle[], enabled: boolean, version = 0
   }, [enabled, tick])
 
   return useMemo(() => {
-    // Next meeting per circle, rolled up to every parent above it.
+    // Next meeting per circle, rolled up to every parent above it. Like the
+    // home API, nothing rolls up to or from an archived circle: it still
+    // lists its parent (so Restore puts it back), but that link is skipped.
+    const active = new Set(circles.filter((c) => !c.archived_at).map((c) => c.id))
     const parents = new Map<number, number[]>()
-    for (const c of circles) parents.set(c.id, c.parent_ids || [])
+    for (const c of circles) parents.set(c.id, active.has(c.id) ? (c.parent_ids || []).filter((p) => active.has(p)) : [])
     const next = new Map<number, number>()
     const now = Date.now() / 1000
     for (const m of meetings) {

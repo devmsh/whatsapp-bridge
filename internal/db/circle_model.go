@@ -330,8 +330,34 @@ func (s *Store) countedGroups() (map[int64][]string, map[string]bool, error) {
 
 // LoadCircleModel computes, for every person in a counted group or added by
 // hand, the circles they are fully in. This is the one place that decides
-// which circle a DM belongs to.
+// which circle a DM belongs to. An archived circle claims no one here.
 func (s *Store) LoadCircleModel() (*CircleModel, error) {
+	return s.loadCircleModel(nil)
+}
+
+// LoadCircleModelFor is the model to use for one circle's own page and
+// chats. When that circle is archived it still claims its people, so its
+// home shows them and their DMs, as before the archive. Other archived
+// circles still claim no one.
+func (s *Store) LoadCircleModelFor(id int64) (*CircleModel, error) {
+	var at int64
+	s.DB.QueryRow(`SELECT archived_at FROM circles WHERE id = ?`, id).Scan(&at)
+	if at == 0 {
+		return s.loadCircleModel(nil)
+	}
+	return s.loadCircleModel(func(cid int64) bool { return cid == id })
+}
+
+// LoadCircleModelWithArchived counts archived circles too. Use it where a
+// person "sits in some circle" matters, not which one: Unsorted chats. So an
+// archive does not push the archived circle's people into Unsorted.
+func (s *Store) LoadCircleModelWithArchived() (*CircleModel, error) {
+	return s.loadCircleModel(func(int64) bool { return true })
+}
+
+// loadCircleModel builds the model. keep says which archived circles still
+// claim people (nil: none).
+func (s *Store) loadCircleModel(keep func(int64) bool) (*CircleModel, error) {
 	g, err := s.LoadCircleGraph()
 	if err != nil {
 		return nil, err
@@ -340,6 +366,7 @@ func (s *Store) LoadCircleModel() (*CircleModel, error) {
 		dmChats: map[string]bool{}, manualOf: map[string][]int64{}}
 	pk := s.loadPersonKeys()
 	me := s.LoadMe()
+	skip := func(cid int64) bool { return g.Archived(cid) && (keep == nil || !keep(cid)) }
 
 	person := func(jid string) *Person {
 		k := pk.key(jid)
@@ -397,7 +424,7 @@ func (s *Store) LoadCircleModel() (*CircleModel, error) {
 	}
 	computed := map[string][]int64{}
 	for cid, gs := range groups {
-		if g.Archived(cid) {
+		if skip(cid) {
 			continue // an archived circle claims no one
 		}
 		for _, gj := range gs {
@@ -416,7 +443,7 @@ func (s *Store) LoadCircleModel() (*CircleModel, error) {
 	for rows.Next() {
 		var cid int64
 		var ref string
-		if rows.Scan(&cid, &ref) != nil || me.Is(ref) || g.Archived(cid) {
+		if rows.Scan(&cid, &ref) != nil || me.Is(ref) || skip(cid) {
 			continue
 		}
 		p := person(ref)
@@ -564,7 +591,7 @@ func (s *Store) CircleChats(m *CircleModel, circleID int64, subs bool) ([]Circle
 // chats at this one point keeps them out of all of them. Membership rows are
 // left alone — unarchiving brings the chat straight back into the circle.
 func (s *Store) FlattenCircleChats(circleID int64) ([]string, error) {
-	m, err := s.LoadCircleModel()
+	m, err := s.LoadCircleModelFor(circleID)
 	if err != nil {
 		return []string{}, err
 	}

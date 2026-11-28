@@ -7,7 +7,7 @@ import WebKit
 /// (usually as the LaunchAgent) and notifications keep arriving — the same
 /// behaviour as Mail or Messages.
 final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate,
-    WKScriptMessageHandler, WKScriptMessageHandlerWithReply
+    WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply
 {
     private(set) var window: NSWindow!
     private var webView: WKWebView!
@@ -44,6 +44,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
+        // Without a UI delegate, WebKit shows no alert() and confirm() always
+        // says "Cancel", so Archive, Delete and Merge would do nothing.
+        webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         webView.setValue(false, forKey: "drawsBackground")
 
@@ -130,6 +133,51 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         retryTimer = nil
         // A reload resets window.__WA_APP_VISIBLE__ — restate it.
         setPageVisible(window.isVisible && !window.isMiniaturized)
+    }
+
+    // MARK: WKUIDelegate
+
+    /// alert(): a sheet on the window with one OK button.
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    /// confirm(): a sheet with OK and Cancel. OK returns true.
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { resp in
+            completionHandler(resp == .alertFirstButtonReturn)
+        }
+    }
+
+    /// prompt(): a sheet with a text field. Cancel returns nil.
+    func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { resp in
+            completionHandler(resp == .alertFirstButtonReturn ? field.stringValue : nil)
+        }
     }
 
     // MARK: WKScriptMessageHandler

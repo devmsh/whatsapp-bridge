@@ -12,7 +12,10 @@ import (
 // and its chats. It is only left out:
 //   - of the circle tree's main list and the circle filters (the web UI),
 //   - of counts and roll-ups (LoadCircleGraph drops its nesting links),
-//   - of the circle model (it claims no person, so no DM),
+//   - of the circle model (it claims no person, so no DM goes to it and a
+//     person it shared with one other circle is now fully in that one).
+//     Two places still count it: its own page and chats (LoadCircleModelFor),
+//     and Unsorted chats (its people are sorted, not loose),
 //   - of suggestions and of the circle the AI may pick for a new task.
 //
 // It can still be opened by its URL, and Restore brings it back.

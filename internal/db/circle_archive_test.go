@@ -120,6 +120,11 @@ func TestArchivedLeftOutOfModelAndLists(t *testing.T) {
 	if len(chats) != 1 || chats[0].JID != "gm@g.us" {
 		t.Fatalf("chats %+v", chats)
 	}
+	// Its own model still counts it, so its own page keeps its people.
+	mf, _ := st.LoadCircleModelFor(mid.ID)
+	if p := mf.Person(pm); p == nil || !slices.Equal(p.Home, []int64{mid.ID}) {
+		t.Fatalf("own model: %+v", p)
+	}
 	h, err := st.CircleHome(mid.ID, db.HomeOptions{Subs: true})
 	if err != nil || h == nil || h.Circle.ArchivedAt == 0 {
 		t.Fatalf("home %+v %v", h, err)
@@ -203,4 +208,55 @@ func TestArchivedCircleWinsNoMeeting(t *testing.T) {
 	if len(got) != 1 || got[0].ID != other.ID {
 		t.Fatalf("meeting circles %+v", got)
 	}
+}
+
+// An archived circle opened by its URL keeps its people and their DMs: the
+// same as before the archive.
+func TestArchivedHomeKeepsPeopleAndDMs(t *testing.T) {
+	st, _, mid, _, _ := archiveFixture(t)
+	pm := "966570000001@s.whatsapp.net"
+	st.StoreChat(&db.Chat{JID: pm, Name: "pM", LastMessageAt: 1})
+	check := func(when string) {
+		t.Helper()
+		jids, _ := st.FlattenCircleChats(mid.ID)
+		if !slices.Contains(jids, "gm@g.us") || !slices.Contains(jids, pm) {
+			t.Fatalf("%s: chats %v", when, jids)
+		}
+		h, err := st.CircleHome(mid.ID, db.HomeOptions{Subs: true})
+		if err != nil || h == nil || len(h.People.FullyIn) != 1 || h.People.FullyIn[0].JID != pm {
+			t.Fatalf("%s: people %+v %v", when, h, err)
+		}
+		cs, _ := st.GetCircleContacts(mid.ID)
+		if len(cs) != 1 {
+			t.Fatalf("%s: contacts %+v", when, cs)
+		}
+	}
+	check("before")
+	st.ArchiveCircle(mid.ID)
+	check("after")
+}
+
+// Archiving a circle does not push its people into Unsorted chats: the
+// people of its groups and the people added by hand stay out the same way.
+func TestArchiveDoesNotFloodUnsorted(t *testing.T) {
+	st, _, mid, _, _ := archiveFixture(t)
+	pm := "966570000001@s.whatsapp.net"
+	hand := "966570000002@s.whatsapp.net"
+	st.AddCircleMember(mid.ID, db.MemberContact, hand)
+	for _, j := range []string{pm, hand} {
+		st.StoreChat(&db.Chat{JID: j, Name: j, LastMessageAt: 500})
+		if err := st.StoreMessage(&db.Message{ID: "m-" + j, ChatJID: j, Content: "hi", Timestamp: 500}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when string) {
+		t.Helper()
+		got, err := st.UnassignedPeople("")
+		if err != nil || len(got) != 0 {
+			t.Fatalf("%s: unsorted %+v %v", when, got, err)
+		}
+	}
+	check("before")
+	st.ArchiveCircle(mid.ID)
+	check("after")
 }

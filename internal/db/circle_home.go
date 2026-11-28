@@ -176,7 +176,7 @@ func (s *Store) CircleHome(id int64, opt HomeOptions) (*CircleHome, error) {
 	if err != nil || c == nil {
 		return nil, err
 	}
-	m, err := s.LoadCircleModel()
+	m, err := s.LoadCircleModelFor(id)
 	if err != nil {
 		return nil, err
 	}

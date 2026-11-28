@@ -29,6 +29,7 @@ import { ChatAvatar } from '../ChatAvatar'
 import { clockTime } from '../format'
 import { KIND_BADGE, MAYBE_BADGE, RED_BADGE, dmFor, isMine, isOpen, isOverdue, personOf, requestedAt, shortDate } from '../taskUtil'
 import { ArchiveBanner } from './ArchiveBanner'
+import { readKept, writeKept } from './archive'
 import { CirclePeople } from './CirclePeople'
 import { CircleSettingsTab, splitNotes } from './CircleSettingsTab'
 import { AddMembers } from './AddMembers'
@@ -79,24 +80,6 @@ function readSubs(id: number): boolean {
 function writeSubs(id: number, on: boolean) {
   try {
     localStorage.setItem(subsKey(id), on ? '1' : '0')
-  } catch {}
-}
-
-// keepKey: "Keep it" on the no-activity banner. It hides the banner for 30
-// days for that circle, then it asks again.
-const keepKey = (id: number) => 'wa.circle-keep.' + id
-const KEEP_FOR = 30 * 86400 * 1000
-function readKept(id: number): boolean {
-  try {
-    const at = Number(localStorage.getItem(keepKey(id)) || 0)
-    return at > 0 && Date.now() - at < KEEP_FOR
-  } catch {
-    return false
-  }
-}
-function writeKept(id: number) {
-  try {
-    localStorage.setItem(keepKey(id), String(Date.now()))
   } catch {}
 }
 
@@ -361,6 +344,12 @@ export function CircleHome({
   const circle = circles.find((c) => c.id === circleId) || home?.circle
   const hasKids = (circle?.child_circles?.length ?? 0) > 0 || (home?.children.length ?? 0) > 0
   const purpose = splitNotes(circle?.notes).purpose
+  // A Restore (the bar here or the Settings tab) marks the circle as kept,
+  // so read it again when the archived state changes.
+  const archivedAt = circle?.archived_at ?? 0
+  useEffect(() => {
+    setStaleHidden(readKept(circleId))
+  }, [archivedAt, circleId])
 
   const acts = useTaskActions(home?.tasks || EMPTY, reload)
   const taskById = useMemo(() => new Map((home?.tasks || []).map((t) => [t.id, t])), [home])

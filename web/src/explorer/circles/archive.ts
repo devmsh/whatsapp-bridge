@@ -38,6 +38,28 @@ export async function confirmArchive(c: Circle, circles: Circle[]): Promise<bool
   return true
 }
 
+// restoreCircle brings the circle back. It also counts as "Keep it": the
+// circle is often still quiet, and asking "Archive this circle?" right after
+// a Restore makes no sense.
 export async function restoreCircle(id: number): Promise<void> {
   await api.unarchiveCircle(id)
+  writeKept(id)
+}
+
+// Kept: "Keep it" on the no-activity banner (or a Restore). It hides the
+// banner for 30 days for that circle, then it asks again. Per browser only.
+const keepKey = (id: number) => 'wa.circle-keep.' + id
+const KEEP_FOR = 30 * 86400 * 1000
+export function readKept(id: number): boolean {
+  try {
+    const at = Number(localStorage.getItem(keepKey(id)) || 0)
+    return at > 0 && Date.now() - at < KEEP_FOR
+  } catch {
+    return false
+  }
+}
+export function writeKept(id: number) {
+  try {
+    localStorage.setItem(keepKey(id), String(Date.now()))
+  } catch {}
 }

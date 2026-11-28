@@ -331,7 +331,7 @@ type CircleContact struct {
 func (s *Store) GetCircleContacts(id int64) ([]CircleContact, error) {
 	// The people of a circle: the contacts added by hand, and the people
 	// fully in it by their groups (computed). Auto rows are not used.
-	model, err := s.LoadCircleModel()
+	model, err := s.LoadCircleModelFor(id)
 	if err != nil {
 		return []CircleContact{}, err
 	}
