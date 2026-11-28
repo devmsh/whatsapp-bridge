@@ -73,14 +73,15 @@ export function RecommendationsView({
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {loading && <div className="py-10 text-center text-sm text-neutral-600">Analyzing…</div>}
+        {loading && !recs && <div className="py-10 text-center text-sm text-neutral-600">Analyzing…</div>}
+        {/* Stays mounted while it reloads, so an open list does not close. */}
+        {uncovered.length > 0 && <UncoveredList chats={uncovered} circles={circles} onApplied={applied} />}
         {!loading && active.length === 0 && (
           <div className="py-10 text-center text-sm text-neutral-600">
-            No suggestions right now. Create a few circles and check back.
+            {uncovered.length > 0
+              ? 'No other suggestions. Sort the chats above into circles.'
+              : 'No suggestions right now. Create a few circles and check back.'}
           </div>
-        )}
-        {!loading && uncovered.length > 0 && (
-          <UncoveredList chats={uncovered} circles={circles} onApplied={applied} />
         )}
         <div className="mx-auto flex max-w-2xl flex-col gap-3">
           {active.map((r) => (
@@ -156,16 +157,19 @@ function RecCard({
     if (busy) return
     setBusy(true)
     setError('')
+    let createdId: number | undefined
     try {
       let circleId = rec.circle_id
       if (rec.type === 'new_circle') {
         const created = await api.createCircle(name.trim() || rec.name || 'Circle', rec.color || '#22c55e')
-        circleId = created.id
+        circleId = createdId = created.id
       }
       if (circleId) await api.applyRecommendation(rec.id, circleId, rec.members)
       // Opening the circle only makes sense for a new one.
       onApplied(rec.type === 'new_circle' ? circleId : undefined)
     } catch (e) {
+      // Do not leave an empty new circle behind.
+      if (createdId) await api.deleteCircle(createdId).catch(() => {})
       setError(e instanceof Error ? e.message : 'Could not add')
     } finally {
       setBusy(false)
@@ -363,15 +367,18 @@ function UncoveredRow({
 }) {
   const [busy, setBusy] = useState(false)
   const [picking, setPicking] = useState(false)
+  const [error, setError] = useState('')
   const member: RecMember = { type: chat.kind, ref: chat.jid, label: chat.name }
 
   async function addTo(id: number) {
     if (busy) return
     setBusy(true)
+    setError('')
     try {
       await api.applyRecommendation('', id, [member])
       onApplied()
-    } catch {
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add')
       setBusy(false)
     }
   }
@@ -386,6 +393,7 @@ function UncoveredRow({
         <div className="truncate text-[11px] text-neutral-500">
           {chat.recent_count} messages{chat.reason ? ' · ' + chat.reason : ' · no circle fits yet'}
         </div>
+        {error && <div className="text-[11px] text-red-400">{error}</div>}
       </div>
       {picking ? (
         <CirclePicker

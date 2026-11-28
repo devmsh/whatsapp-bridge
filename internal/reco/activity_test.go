@@ -197,3 +197,22 @@ func TestStaleKeywordAndNameRecsDropped(t *testing.T) {
 		}
 	}
 }
+
+func TestNameMatchesWholeWords(t *testing.T) {
+	if nameMatches("onecommunity", []string{"ECO"}) {
+		t.Fatal("ECO must not match inside a word")
+	}
+	if !nameMatches("ECO team", []string{"ECO"}) || !nameMatches("The Agentic Transformation group", []string{"Agentic Transformation"}) {
+		t.Fatal("whole words must match")
+	}
+}
+
+func TestFakePhoneDoesNotWin(t *testing.T) {
+	f := newFixture(t)
+	f.exec(`INSERT INTO contacts (jid, lid) VALUES ('555@s.whatsapp.net', '555')`) // fake
+	f.exec(`INSERT INTO contacts (jid, lid) VALUES ('9665@s.whatsapp.net', '555')`) // real
+	pp := New(f.st).loadPeople()
+	if got := pp.key("555@lid"); got != "9665@s.whatsapp.net" {
+		t.Fatalf("key = %s", got)
+	}
+}

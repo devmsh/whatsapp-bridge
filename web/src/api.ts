@@ -993,6 +993,8 @@ export interface MergeResult {
   target_name: string
   members: number
   sub_circles: number
+  parents: number // other parents that now hold the target
+  dropped_links: string[] // parents that cannot hold the target (a loop)
   tasks: number
   meetings: number
   keywords: number

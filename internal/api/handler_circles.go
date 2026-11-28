@@ -113,20 +113,19 @@ func (s *Server) handleRecApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hidden := s.store.HiddenChatForms()
-	added := 0
+	var add []db.NewMember
 	for _, m := range req.Members {
-		if m.Ref == "" || hidden[m.Ref] || (m.Type != db.MemberGroup && m.Type != db.MemberContact) {
-			continue
-		}
-		if err := s.store.AddCircleMember(req.CircleID, m.Type, m.Ref); err != nil {
-			continue
-		}
-		added++
-		if m.Type == db.MemberGroup {
-			s.store.AddGroupParticipantsAsContacts(req.CircleID, m.Ref, s.ownPhone())
+		if !hidden[m.Ref] {
+			add = append(add, db.NewMember{Type: m.Type, Ref: m.Ref})
 		}
 	}
-	if req.ID != "" && !strings.HasPrefix(req.ID, "act:") {
+	added, err := s.store.AddMembers(req.CircleID, add, s.ownPhone())
+	if err != nil {
+		jsonError(w, 500, err.Error())
+		return
+	}
+	// Hide the suggestion only when something really went in.
+	if added > 0 && req.ID != "" && !strings.HasPrefix(req.ID, "act:") {
 		set := s.loadDismissedRecs()
 		set[req.ID] = true
 		if err := s.saveDismissedRecs(set); err != nil {

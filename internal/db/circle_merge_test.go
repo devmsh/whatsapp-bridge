@@ -205,3 +205,32 @@ func TestMergeRefusesLoop(t *testing.T) {
 		t.Fatal("refused merge deleted the circle")
 	}
 }
+
+// Other parents of the source now hold the target, unless that makes a loop.
+func TestMergeRepointsOtherParents(t *testing.T) {
+	st := newTestStore(t)
+	target := mkCircle(t, st, "Target")
+	src := mkCircle(t, st, "Source")
+	keep := mkCircle(t, st, "Keep")
+	inside := mkCircle(t, st, "Inside")
+	nest(t, st, keep, src)      // Keep holds Source: it will hold Target
+	nest(t, st, target, inside) // Target holds Inside ...
+	nest(t, st, inside, src)    // ... which holds Source: Inside -> Target is a loop
+
+	pre, err := st.MergeCircle(src, target, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pre.Parents != 1 || len(pre.DroppedLinks) != 1 || pre.DroppedLinks[0] != "Inside" {
+		t.Fatalf("dry run: %+v", pre)
+	}
+	if _, err := st.MergeCircle(src, target, false); err != nil {
+		t.Fatal(err)
+	}
+	if !members(t, st, keep)["circle:"+strconv.FormatInt(target, 10)] {
+		t.Fatal("Keep must now hold Target")
+	}
+	if len(members(t, st, inside)) != 0 {
+		t.Fatalf("Inside members = %v", members(t, st, inside))
+	}
+}

@@ -182,8 +182,20 @@ function MergeSection({
   // The circle passed in may come without parent ids; the list has them.
   const parentIds = circles.find((c) => c.id === circle.id)?.parent_ids || circle.parent_ids || []
   const parents = circles.filter((c) => parentIds.includes(c.id) || c.child_circles?.includes(circle.id))
+  // A circle cannot merge into its own sub-circles (at any depth).
+  const inside = new Set<number>()
+  const stack = [circle.id]
+  while (stack.length) {
+    const id = stack.pop()!
+    for (const ch of circles.find((c) => c.id === id)?.child_circles || []) {
+      if (!inside.has(ch)) {
+        inside.add(ch)
+        stack.push(ch)
+      }
+    }
+  }
   const others = circles
-    .filter((c) => c.id !== circle.id)
+    .filter((c) => c.id !== circle.id && !inside.has(c.id))
     .sort((a, b) => a.name.localeCompare(b.name))
   const [targetId, setTargetId] = useState<number>(others[0]?.id || 0)
   const [preview, setPreview] = useState<MergeResult | null>(null)
@@ -269,6 +281,17 @@ function MergeSection({
           <ul className="mt-2 list-disc ps-5 text-xs text-neutral-400">
             <li>{preview.members} new members move in (members already there are not added twice).</li>
             {preview.sub_circles > 0 && <li>{preview.sub_circles} sub-circles move under “{preview.target_name}”.</li>}
+            {preview.parents > 0 && (
+              <li>
+                {preview.parents} other parent circles will hold “{preview.target_name}” instead.
+              </li>
+            )}
+            {preview.dropped_links?.length > 0 && (
+              <li className="text-amber-300">
+                Links from {preview.dropped_links.join(', ')} are removed: “{preview.target_name}” already holds
+                them, so the link would make a loop.
+              </li>
+            )}
             <li>
               {preview.tasks} tasks and {preview.meetings} meetings move.
             </li>

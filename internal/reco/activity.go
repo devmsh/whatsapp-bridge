@@ -51,6 +51,11 @@ func (e *Engine) loadPeople() *people {
 		if lid == "" || !strings.HasSuffix(phoneJID, "@s.whatsapp.net") {
 			return
 		}
+		// A fake phone JID is the LID number put in the phone place. It is
+		// not a phone, so it never wins over a real one.
+		if jidUser(phoneJID) == lid {
+			return
+		}
 		p.lidToPhone[lid+"@lid"] = phoneJID
 		p.phoneToLID[phoneJID] = lid + "@lid"
 	}
@@ -99,8 +104,7 @@ func (p *people) forms(jid string) []string {
 type circleProfile struct {
 	id     int64
 	name   string
-	full   string          // normalized circle name
-	terms  []string        // normalized name + keywords
+	terms  []string        // name + keywords
 	groups map[string]bool // direct group members
 	people map[string]bool // person keys: contact members + people of its groups
 }
@@ -137,6 +141,9 @@ func (e *Engine) Uncovered(ownPhone string) ([]UncoveredChat, error) {
 			if rows.Scan(&gj, &j, &ph) != nil {
 				continue
 			}
+			if ph == strings.TrimSuffix(j, "@lid") {
+				ph = "" // a fake phone: the LID number again
+			}
 			k := pp.key(canonicalPart(j, ph))
 			if me[k] {
 				continue
@@ -155,10 +162,10 @@ func (e *Engine) Uncovered(ownPhone string) ([]UncoveredChat, error) {
 	profiles := map[int64]*circleProfile{}
 	order := []int64{}
 	for _, c := range circles {
-		cp := &circleProfile{id: c.ID, name: c.Name, full: normTerm(c.Name), groups: map[string]bool{}, people: map[string]bool{}}
+		cp := &circleProfile{id: c.ID, name: c.Name, groups: map[string]bool{}, people: map[string]bool{}}
 		for _, t := range append([]string{c.Name}, c.Keywords...) {
-			if n := normTerm(t); len(n) >= 3 {
-				cp.terms = append(cp.terms, n)
+			if len([]rune(normTerm(t))) >= 3 {
+				cp.terms = append(cp.terms, t)
 			}
 		}
 		profiles[c.ID] = cp
@@ -211,8 +218,8 @@ func (e *Engine) Uncovered(ownPhone string) ([]UncoveredChat, error) {
 		}
 		rows.Close()
 	}
-	deleted := map[string]bool{}
-	if rows, err := e.s.DB.Query(`SELECT jid FROM chats WHERE deleted_at != 0`); err == nil {
+	deleted := map[string]bool{} // deleted or archived
+	if rows, err := e.s.DB.Query(`SELECT jid FROM chats WHERE deleted_at != 0 OR is_archived != 0`); err == nil {
 		for rows.Next() {
 			var j string
 			if rows.Scan(&j) == nil {
@@ -355,6 +362,10 @@ func (e *Engine) Uncovered(ownPhone string) ([]UncoveredChat, error) {
 			cp := profiles[cid]
 			var in []string
 			for gj := range cp.groups {
+				// Never a hidden group, one you left, or a big community.
+				if hidden[gj] || left[gj] || len(groupPeople[gj]) > maxHopGroup+1 {
+					continue
+				}
 				if groupPeople[gj][k] {
 					in = append(in, gj)
 				}
@@ -468,18 +479,40 @@ func normTerm(s string) string {
 	return strings.ToLower(splitRe.ReplaceAllString(s, ""))
 }
 
-// nameMatches reports whether a chat name holds one of the circle's terms.
+// nameMatches reports whether a chat name holds one of the circle's terms
+// as whole words ("ECO" matches "ECO team", not "onecommunity").
 func nameMatches(name string, terms []string) bool {
-	n := normTerm(name)
-	if n == "" {
+	words := nameWords(name)
+	if len(words) == 0 {
 		return false
 	}
 	for _, t := range terms {
-		if strings.Contains(n, t) {
+		tw := nameWords(t)
+		if len(tw) == 0 {
+			continue
+		}
+	next:
+		for i := 0; i+len(tw) <= len(words); i++ {
+			for j := range tw {
+				if words[i+j] != tw[j] {
+					continue next
+				}
+			}
 			return true
 		}
 	}
 	return false
+}
+
+// nameWords splits a name into lowercase words.
+func nameWords(s string) []string {
+	out := []string{}
+	for _, w := range splitRe.Split(strings.ToLower(s), -1) {
+		if w != "" {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // groupList names up to two groups, then "+N more".
@@ -573,11 +606,9 @@ func newScorer(profiles map[int64]*circleProfile, order []int64, parents map[int
 	return &scorer{profiles: profiles, order: order, weight: w}
 }
 
-// nameBonus is what a circle keyword inside the chat name adds; the whole
-// circle name adds it twice. One bonus is about one specific shared person.
-// It is enough to pick "Agentic Transformation" for a group of that name
-// over a big parent circle, but not enough to beat clear overlap.
-const nameBonus = 1.0
+// nameBonus is what the circle name or a keyword in the chat name adds. It
+// is half a specific shared person: it only breaks ties.
+const nameBonus = 0.5
 
 // maxHopGroup is the biggest group (other people) a direct chat may borrow
 // a circle from.
@@ -617,9 +648,6 @@ func (sc *scorer) best(ps map[string]bool, skip, name string, siblings map[strin
 		}
 		if m.nameHit {
 			m.score += nameBonus
-			if len(cp.full) >= 3 && strings.Contains(normTerm(name), cp.full) {
-				m.score += nameBonus // the whole circle name, not only a keyword
-			}
 		}
 		if ok != nil && !ok(m) {
 			continue
