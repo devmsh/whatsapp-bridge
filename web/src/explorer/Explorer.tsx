@@ -10,8 +10,10 @@ import {
   type Message,
   type Tag,
   type Task,
+  type TaskCounts,
+  type Me,
 } from '../api'
-import { buildMentionIndex, buildNameMap } from './format'
+import { buildMentionIndex, buildNameMap, chatTitle } from './format'
 import { ChatList } from './ChatList'
 import { ContactsPanel } from './ContactsPanel'
 import { CirclesPanel } from './CirclesPanel'
@@ -21,9 +23,10 @@ import { UnassignedView } from './UnassignedView'
 import { DebugView } from './DebugView'
 import { MentionsView } from './MentionsView'
 import { MeetingsView } from './MeetingsView'
-import { TasksSidebar, type TasksSelection } from './TasksSidebar'
+import { TasksSidebar } from './TasksSidebar'
+import type { TasksSelection } from './taskUtil'
+import { ChatTasksPanel } from './ChatTasksPanel'
 import { TasksView } from './TasksView'
-import { TaskView } from './TaskView'
 import { MessageThread } from './MessageThread'
 import { MediaSettings } from '../Settings'
 import { PrivacySettings } from './PrivacySettings'
@@ -111,11 +114,20 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const [unassignedCount, setUnassignedCount] = useState(0)
   const [selectedTask, setSelectedTask] = useState<number | null>(null)
   const [taskVersion, setTaskVersion] = useState(0)
-  // Sidebar selection for the new Tasks tab. Defaults to "all open".
-  const [taskSelection, setTaskSelection] = useState<TasksSelection>({ kind: 'view', view: 'open' })
-  // Flat list of every task, used by both the sidebar (for counts) and the
-  // main view (so we group/filter client-side). Reloaded when taskVersion bumps.
+  // Sidebar selection for the Tasks tab. Defaults to "On me".
+  const [taskSelection, setTaskSelection] = useState<TasksSelection>({ kind: 'view', view: 'on_me' })
+  // Flat list of every task, used by both the sidebar (circle counts) and the
+  // main view (so we group/filter client-side). Reloaded when taskVersion
+  // bumps, and polled.
   const [allTasks, setAllTasks] = useState<Task[]>([])
+  const [tasksLoaded, setTasksLoaded] = useState(false)
+  const [tasksFailed, setTasksFailed] = useState(false)
+  const [taskCounts, setTaskCounts] = useState<TaskCounts | null>(null)
+  // The account owner (own JID + LID), for "is this me" checks on tasks.
+  const [me, setMe] = useState<Me | null>(null)
+  // The tasks panel beside an open chat, and that chat's open task count.
+  const [chatTasksOpen, setChatTasksOpen] = useState(false)
+  const [chatTaskCount, setChatTaskCount] = useState(0)
   const [liveMsg, setLiveMsg] = useState<Message | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showPrivacy, setShowPrivacy] = useState(false)
@@ -240,12 +252,34 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // on the tab left the badge blank until you clicked Tasks, and it then
   // appeared out of nowhere. The Meetings badge already loads its count up
   // front for the same reason.
-  useEffect(() => {
+  // Polled (visibility-gated) so tasks found by the scanner show up without
+  // an action.
+  const loadTasks = useCallback(() => {
     api
       .tasks({})
-      .then((t) => setAllTasks(t || []))
-      .catch(() => setAllTasks([]))
-  }, [taskVersion])
+      .then((t) => {
+        setAllTasks(t || [])
+        setTasksLoaded(true)
+        setTasksFailed(false)
+      })
+      .catch(() => setTasksFailed(true))
+    api.taskCounts().then(setTaskCounts).catch(() => {})
+  }, [])
+  usePoll(loadTasks, 60_000, [loadTasks, taskVersion])
+  useEffect(() => {
+    api.me().then(setMe).catch(() => {})
+  }, [])
+
+  // Open task count of the open chat, for the "Tasks N" pill.
+  const loadChatTaskCount = useCallback(() => {
+    if (!selected) return
+    api
+      .taskCounts(selected)
+      .then((c) => setChatTaskCount((c.on_me || 0) + (c.asked_by_me || 0) + (c.team_client || 0)))
+      .catch(() => {})
+  }, [selected])
+  useEffect(() => setChatTaskCount(0), [selected])
+  usePoll(loadChatTaskCount, 60_000, [loadChatTaskCount, taskVersion])
 
   const reloadTags = useCallback(() => {
     api.tags().then((t) => setTags(t || [])).catch(() => {})
@@ -537,16 +571,27 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     setTab('tasks')
   }, [])
 
-  const openChatTasks = useCallback((_jid: string) => {
-    // From a chat header's "✓ Tasks" — no chat scope in the new layout, so we
-    // just open the tasks tab on the default "all open" view.
-    setRecoOpen(false)
-    setUnassignedOpen(false)
-    setSelected(null)
-    setSelectedTask(null)
-    setTaskSelection({ kind: 'view', view: 'open' })
-    setTab('tasks')
-  }, [])
+  // openChatTasks opens a chat with its tasks panel beside it.
+  const openChatTasks = useCallback((jid: string) => {
+    setChatTasksOpen(true)
+    openChat(jid)
+  }, [openChat])
+
+  const chatTitleFor = (jid: string) => {
+    const c = chats.find((x) => x.jid === jid) || extraChats[jid]
+    return c ? chatTitle(c, nameMap) : nameMap.get(jid) || jid
+  }
+
+  // openTaskMessage opens a chat at one message (the same jump the Mentions
+  // page uses). With no message id it just opens the chat.
+  const openTaskMessage = useCallback(
+    (chatJID: string, messageID: string, ts: number) => {
+      if (!chatJID) return
+      openChat(chatJID)
+      if (messageID) setPendingJumpId({ id: messageID, ts: ts || undefined })
+    },
+    [openChat],
+  )
 
   // Tab title + favicon badge driven by the total unread count across all
   // chats (muted ones excluded). Lets the user spot a new message from
@@ -794,7 +839,6 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         chatDrafts={chatDrafts}
         consumeChatDraft={consumeChatDraft}
         allTasks={allTasks}
-        ownJID={device?.jid || ''}
         initialManaging={focusManagingIntent}
         pendingJumpId={pendingJumpId}
         onJumpHandled={() => setPendingJumpId(null)}
@@ -954,7 +998,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             (n, c) => n + (!c.is_archived && !c.is_hidden && c.unread_count > 0 ? 1 : 0),
             0,
           )}
-          openTasks={allTasks.filter((t) => t.status !== 'done').length}
+          openTasks={taskCounts ? taskCounts.on_me + taskCounts.asked_by_me + taskCounts.team_client : 0}
           archivedCount={chats.reduce(
             (n, c) => n + (c.is_archived && !c.is_hidden ? 1 : 0),
             0,
@@ -1215,8 +1259,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         {tab === 'tasks' && (
           <TasksSidebar
             tasks={allTasks}
+            counts={taskCounts}
             circles={circles}
-            ownJID={device?.jid || ''}
             selected={taskSelection}
             onSelect={(s) => {
               setTaskSelection(s)
@@ -1284,41 +1328,33 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
           // Tasks tab always shows the tasks main view — never the chat/circle
           // that may still be "selected" from another tab. A selected task
           // (clicked from the list) renders detail with a Back button.
-          selectedTask != null ? (
-            <div className="flex h-full flex-col">
-              <button
-                onClick={() => setSelectedTask(null)}
-                className="self-start px-5 py-2 text-xs text-neutral-400 hover:text-neutral-200"
-              >
-                ← Back to tasks
-              </button>
-              <div className="min-h-0 flex-1">
-                <TaskView
-                  taskId={selectedTask}
-                  contacts={contacts}
-                  circles={circles}
-                  nameMap={nameMap}
-                  version={taskVersion}
-                  onOpenChat={openChat}
-                  onChanged={bumpTasks}
-                  onDeleted={() => setSelectedTask(null)}
-                />
-              </div>
-            </div>
-          ) : (
-            <TasksView
-              tasks={allTasks}
-              circles={circles}
-              chats={chats}
-              nameMap={nameMap}
-              ownJID={device?.jid || ''}
-              selection={taskSelection}
-            onOpenTask={openTask}
-              onCreated={bumpTasks}
-              onChanged={bumpTasks}
-            />
-          )
+          <TasksView
+            tasks={allTasks}
+            loaded={tasksLoaded}
+            failed={tasksFailed && !tasksLoaded}
+            counts={taskCounts}
+            circles={circles}
+            chats={chats}
+            contacts={contacts}
+            nameMap={nameMap}
+            me={me}
+            version={taskVersion}
+            selection={taskSelection}
+            chips
+            selectedTask={selectedTask}
+            onSelect={(s) => {
+              setTaskSelection(s)
+              setSelectedTask(null)
+            }}
+            onSelectTask={setSelectedTask}
+            onChanged={bumpTasks}
+            onRetry={loadTasks}
+            onOpenChat={openChat}
+            onOpenMessage={openTaskMessage}
+          />
         ) : selected ? (
+          <div className="relative flex h-full min-h-0">
+          <div className="min-w-0 flex-1">
           <MessageThread
             jid={selected}
             chats={extraChats[selected] ? [...chats, extraChats[selected]] : chats}
@@ -1342,7 +1378,29 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             pendingJumpId={pendingJumpId}
             onJumpHandled={() => setPendingJumpId(null)}
             onSent={(m) => setChats((prev) => bumpChat(prev, m, selectedRef.current))}
+            openTaskCount={chatTaskCount}
+            tasksPanelOpen={chatTasksOpen}
+            onToggleTasksPanel={() => setChatTasksOpen((v) => !v)}
           />
+          </div>
+          {chatTasksOpen && (
+            <ChatTasksPanel
+              key={selected}
+              jid={selected}
+              title={chatTitleFor(selected)}
+              version={taskVersion}
+              chats={chats}
+              contacts={contacts}
+              circles={circles}
+              nameMap={nameMap}
+              me={me}
+              onClose={() => setChatTasksOpen(false)}
+              onChanged={bumpTasks}
+              onOpenChat={openChat}
+              onOpenMessage={openTaskMessage}
+            />
+          )}
+          </div>
         ) : (
           <EmptyState />
         )}

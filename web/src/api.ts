@@ -642,15 +642,6 @@ export interface Me {
   own_lid: string
 }
 
-// Result of POST /api/v2/tasks/cluster — how the cluster pass changed the tree.
-export interface ClusterResult {
-  new_parents: number
-  reused_parents: number
-  children_linked: number
-  skipped: number
-  rationales?: string[]
-}
-
 export interface TaskMessageLink {
   task_id: number
   chat_jid: string
@@ -1553,8 +1544,6 @@ export const api = {
   },
   reviewTask: (id: number, review: TaskReviewStatus) =>
     postBody<Task>(`/api/v2/tasks/${id}/review`, { review_status: review }),
-  clusterCircleTasks: (circleId: number) =>
-    postBody<ClusterResult>(`/api/v2/tasks/cluster?circle=${circleId}`, {}),
   createTask: (body: {
     title: string
     assignee_jid?: string

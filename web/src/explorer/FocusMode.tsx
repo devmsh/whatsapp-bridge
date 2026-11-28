@@ -30,7 +30,6 @@ export function FocusMode({
   chatDrafts,
   consumeChatDraft,
   allTasks,
-  ownJID,
   initialManaging,
   onOpenChat,
   onExit,
@@ -60,7 +59,6 @@ export function FocusMode({
   chatDrafts: Record<string, string>
   consumeChatDraft: (jid: string) => void
   allTasks: Task[]
-  ownJID: string
   initialManaging: boolean
   onOpenChat: (jid: string, draft?: string) => void
   onExit: () => void
@@ -237,10 +235,10 @@ export function FocusMode({
                     tasks={allTasks}
                     circles={circles}
                     chats={chats}
+                    contacts={contacts}
                     nameMap={nameMap}
-                    ownJID={ownJID}
                     onOpenTask={onOpenTask}
-                    onCreated={onTasksChanged}
+                    onOpenChat={onOpenChat}
                     onChanged={onTasksChanged}
                   />
                 </div>
