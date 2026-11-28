@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Circle } from '../api'
 
 // FocusSwitcher is a standalone, reusable circle switcher: a compact trigger
@@ -17,6 +17,18 @@ export function FocusSwitcher({
 }) {
   const [open, setOpen] = useState(false)
   const active = activeCircleId != null ? circles.find((c) => c.id === activeCircleId) : undefined
+
+  // Escape closes the list (and only the list).
+  useEffect(() => {
+    if (!open) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
   return (
     <div className="relative">

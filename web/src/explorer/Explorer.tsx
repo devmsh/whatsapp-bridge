@@ -56,6 +56,7 @@ import { useUnreadBadge } from '../hooks/useUnreadBadge'
 import { useScheduledAutopilot } from '../hooks/useScheduledMessages'
 import { ShortcutsHelp } from './ShortcutsHelp'
 import { NewChatModal } from './NewChatModal'
+import { navigate, parseHash, useRoute } from '../router/hash'
 
 type Tab = 'chats' | 'contacts' | 'circles' | 'tasks' | 'calls' | 'meetings' | 'debug' | 'mentions'
 
@@ -69,29 +70,18 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const [circles, setCircles] = useState<Circle[]>([])
   const [tags, setTags] = useState<Tag[]>([])
   const [contactTags, setContactTags] = useState<Record<string, Tag[]>>({})
-  const [tab, setTab] = useState<Tab>('chats')
+  // The URL (hash) is the only source for which circle page is open.
+  // See router/hash.ts for the routes.
+  const route = useRoute()
+  const [tab, setTab] = useState<Tab>(() =>
+    parseHash(window.location.hash).kind === 'circles' ? 'circles' : 'chats',
+  )
   const [selected, setSelected] = useState<string | null>(null)
-  // Circle currently in full-screen Focus Mode takeover; non-null replaces the
-  // entire normal UI (tab bar, aside, main) with <FocusMode>. Set from the
-  // persistent FocusSwitcher (sidebar or FocusMode's own header).
-  const [focusCircleId, setFocusCircleId] = useState<number | null>(() => {
-    try {
-      const saved = localStorage.getItem('wa.focus-circle-id')
-      if (!saved) return null
-      const parsed = Number(saved)
-      return Number.isFinite(parsed) ? parsed : null
-    } catch {
-      return null
-    }
-  })
-  // Whether the next Focus Mode entry should land directly on the "⚙ Manage"
-  // screen (circle management folded into FocusMode) instead of the normal
-  // dashboard. Set by openCircle (management-intent entry points: CirclesPanel rows,
-  // SearchBar circle hits, RecommendationsView, non-focused MessageThread's
-  // onOpenCircle) and reset to false at every other non-exit setFocusCircleId
-  // call site (switcher / breadcrumb navigation). Deliberately NOT persisted —
-  // a restored/resumed session must resume on the normal dashboard.
-  const [focusManagingIntent, setFocusManagingIntent] = useState(false)
+  // The circle open in Focus Mode (a full-screen view for now), from the URL.
+  const focusCircleId = route.kind === 'circle' ? route.id : null
+  // The circle page tab from the URL (home | people | settings). Kept here
+  // for the circle home page (next step); Focus Mode does not use it yet.
+  const circleTab = route.kind === 'circle' ? route.tab : null
   // Tracks whether the initial circles fetch has resolved (even if it came
   // back empty), so the validation effect below can distinguish "circles
   // haven't loaded yet" from "the user genuinely has zero circles".
@@ -477,6 +467,9 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
       showProfiling || showBriefing || showStarred || showQuickReplies ||
       showWorkingHours || showUnlock || recoOpen ||
       hideTarget !== null || unlockPrompt !== null || selectedTask !== null
+    // Focus Mode is not an overlay here. Its own Escape steps stand aside
+    // while hidden chats are unlocked, so the first Escape relocks. The
+    // relock goes to the normal list, which also closes Focus.
 
     async function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape' || e.defaultPrevented) return
@@ -492,6 +485,9 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
       setExtraChats({})
       setSelected(null)
       setTab('chats')
+      // Replace (do not push) the URL, so a #chat= link to a locked chat is
+      // gone and Back does not open it again.
+      navigate({ kind: 'none' }, { replace: true })
     }
 
     window.addEventListener('keydown', onKey)
@@ -520,8 +516,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     window.addEventListener('wa-open-chat', onOpenChatEvent)
 
     const fromHash = () => {
-      const m = /(?:^|[#&])chat=([^&]+)/.exec(window.location.hash)
-      if (m) openChat(decodeURIComponent(m[1]))
+      const r = parseHash(window.location.hash)
+      if (r.kind === 'chat') openChat(r.jid)
     }
     fromHash()
     window.addEventListener('hashchange', fromHash)
@@ -632,6 +628,11 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const restoredRef = useRef(false)
   useEffect(() => {
     if (restoredRef.current) return
+    // A circle URL on reload wins: do not jump to the last chat.
+    if (route.kind === 'circles' || route.kind === 'circle') {
+      restoredRef.current = true
+      return
+    }
     if (chats.length === 0) return
     if (selected) {
       restoredRef.current = true
@@ -644,30 +645,47 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         openChat(last)
       }
     } catch {}
-  }, [chats, selected, openChat])
+  }, [chats, selected, openChat, route.kind])
 
-  // Persist the last-focused circle (Focus Mode) across reloads, mirroring
-  // the wa.last-chat-jid idiom above.
+  // Clean up an old saved value from before circles had URLs.
   useEffect(() => {
     try {
-      if (focusCircleId != null) localStorage.setItem('wa.focus-circle-id', String(focusCircleId))
-      else localStorage.removeItem('wa.focus-circle-id')
+      localStorage.removeItem('wa.focus-circle-id')
     } catch {}
-  }, [focusCircleId])
+  }, [])
 
-  // Once circles have loaded (even if the result is an empty list — e.g. all
-  // circles were deleted), drop a restored focusCircleId that no longer maps
-  // to a real circle so a deleted circle isn't resurrected into a broken
-  // Focus Mode view.
+  // Once circles have loaded (even if the list is empty), a URL for a circle
+  // that does not exist (deleted, or a bad link) goes to the Circles list.
+  // Replace, not push, so Back does not land on the broken URL again.
   useEffect(() => {
     if (
       circlesLoaded &&
       focusCircleId != null &&
       !circles.some((c) => c.id === focusCircleId)
     ) {
-      setFocusCircleId(null)
+      navigate({ kind: 'circles' }, { replace: true })
     }
-  }, [circles, circlesLoaded])
+  }, [circles, circlesLoaded, focusCircleId])
+
+  // URL -> tab. Back/Forward onto #/circles shows the Circles tab; leaving
+  // it (to an empty URL) goes back to chats. Only sets state, never the URL.
+  useEffect(() => {
+    if (route.kind === 'circles' && tab !== 'circles') setTab('circles')
+    else if (route.kind === 'none' && tab === 'circles') setTab('chats')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route])
+
+  // Tab -> URL. A user who picks the Circles tab gets #/circles (a new
+  // history entry); moving to another tab leaves it. navigate() does nothing
+  // when the URL already matches, so this never loops with the effect above.
+  useEffect(() => {
+    if (tab === 'circles' && route.kind !== 'circles' && route.kind !== 'circle') {
+      navigate({ kind: 'circles' })
+    } else if (tab !== 'circles' && route.kind === 'circles') {
+      navigate({ kind: 'none' })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab])
 
   // Global keyboard shortcuts:
   //   ⌘/Ctrl + K          → focus + select the universal search bar
@@ -776,14 +794,20 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     [openChat],
   )
 
+  // openCircle opens a circle page (its home, not the Manage panel).
   const openCircle = useCallback((id: number) => {
     setRecoOpen(false)
     setUnassignedOpen(false)
     setSelected(null)
     setSelectedTask(null)
-    setFocusManagingIntent(true)
-    setFocusCircleId(id)
+    navigate({ kind: 'circle', id, tab: 'home' })
   }, [])
+
+  // leaveFocus closes the circle page. It adds a history entry, so Back
+  // opens the circle again. From the Circles tab it goes back to the list.
+  const leaveFocus = useCallback(() => {
+    navigate(tab === 'circles' ? { kind: 'circles' } : { kind: 'none' })
+  }, [tab])
 
   const openReco = useCallback(() => {
     setSelected(null)
@@ -850,7 +874,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         consumeChatDraft={consumeChatDraft}
         allTasks={allTasks}
         me={me}
-        initialManaging={focusManagingIntent}
+        initialManaging={false}
+        tab={circleTab ?? 'home'}
         pendingJumpId={pendingJumpId}
         onJumpHandled={() => setPendingJumpId(null)}
         onSent={(m) => setChats((prev) => bumpChat(prev, m, selectedRef.current))}
@@ -858,30 +883,24 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         onTagsChanged={reloadTags}
         onTasksChanged={bumpTasks}
             onOpenTask={(id) => {
-          setFocusCircleId(null)
+          navigate({ kind: 'none' })
           openTask(id)
         }}
         onOpenChatTasks={(jid) => {
-          setFocusCircleId(null)
+          navigate({ kind: 'none' })
           openChatTasks(jid)
         }}
         onOpenTasks={(id) => {
-          setFocusCircleId(null)
+          navigate({ kind: 'none' })
           openCircleTasks(id)
         }}
         onOpenChat={(jid, draft) => {
-          setFocusCircleId(null)
+          navigate({ kind: 'none' })
           openChat(jid, draft)
         }}
-        onOpenCircle={(id) => {
-          setFocusManagingIntent(false)
-          setFocusCircleId(id)
-        }}
-        onExit={() => setFocusCircleId(null)}
-        onSwitchCircle={(id) => {
-          setFocusManagingIntent(false)
-          setFocusCircleId(id)
-        }}
+        onOpenCircle={openCircle}
+        onExit={leaveFocus}
+        onSwitchCircle={openCircle}
       />
     )
 
@@ -906,10 +925,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         setTab('chats')
         return
       case 'focus':
-        // Focus Mode needs a circle; fall back to the Circles picker when we
-        // have no last-focused one to resume.
-        if (focusCircleId != null) setFocusCircleId(focusCircleId)
-        else setTab('circles')
+        // Focus Mode needs a circle: show the Circles list to pick one.
+        setTab('circles')
         return
       case 'chats':
         setChatView('normal')

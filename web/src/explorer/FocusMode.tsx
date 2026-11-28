@@ -7,6 +7,8 @@ import { FocusStream } from './FocusStream'
 import { FocusSwitcher } from './FocusSwitcher'
 import { FocusTasks } from './FocusTasks'
 import { MessageThread } from './MessageThread'
+import type { CircleTab } from '../router/hash'
+import { hasAnyChatUnlock, isUnlocked } from '../hidden'
 
 // FocusMode is a full-screen, per-circle takeover: when active, Explorer
 // renders ONLY this component (tab bar, aside, and main are not rendered).
@@ -32,6 +34,7 @@ export function FocusMode({
   allTasks,
   me,
   initialManaging,
+  tab,
   onOpenChat,
   onExit,
   onSwitchCircle,
@@ -62,6 +65,9 @@ export function FocusMode({
   allTasks: Task[]
   me: Me | null
   initialManaging: boolean
+  // The circle page tab from the URL. Not used for the layout yet; the
+  // circle home page (next step) shows it.
+  tab: CircleTab
   onOpenChat: (jid: string, draft?: string) => void
   onExit: () => void
   onSwitchCircle: (id: number) => void
@@ -113,13 +119,62 @@ export function FocusMode({
     return () => window.removeEventListener('wa-open-chat', onOpenChat)
   }, [])
 
+  // Escape goes back one step per press:
+  //   0. hidden chats are unlocked -> Explorer relocks at once (we do nothing)
+  //   1. a menu, picker or dialog is open -> close it
+  //   2. a side panel is open (Manage, a chat, all tasks) -> close it
+  //   3. nothing is open -> exit Focus
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // The relock is a privacy gesture. It must win on the first press,
+      // even from the composer, so leave this press to Explorer.
+      if (isUnlocked() || hasAnyChatUnlock()) return
+      // Typing in a field: Escape only leaves the field.
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
+        t.blur()
+        return
+      }
+      if (showProfile) {
+        e.preventDefault()
+        setShowProfile(false)
+        return
+      }
+      // Menus and dialogs use a full-screen "fixed inset-0" layer. Some close
+      // on Escape by themselves. Others only close on a click outside. So
+      // wait for React to update; if the top layer is still there, click it.
+      // The Manage panel is marked with data-focus-panel and is step 2.
+      const layers = document.querySelectorAll<HTMLElement>(
+        '.fixed.inset-0:not([data-focus-panel])',
+      )
+      if (layers.length > 0) {
+        const top = layers[layers.length - 1]
+        setTimeout(() => {
+          if (top.isConnected) top.click()
+        }, 0)
+        return
+      }
+      e.preventDefault()
+      if (managing) setManaging(false)
+      else if (activeChatJid != null) setActiveChatJid(null)
+      else if (browsingAllTasks) setBrowsingAllTasks(false)
+      else onExit()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showProfile, managing, activeChatJid, browsingAllTasks, onExit])
+
   useEffect(() => {
     const handler = (window as any).webkit?.messageHandlers?.app
     handler?.postMessage({ type: 'visible-chat', jid: activeChatJid })
   }, [activeChatJid])
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100">
+    <div
+      data-circle-tab={tab}
+      className="flex h-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100"
+    >
       <header className="flex shrink-0 items-center gap-3 border-b border-neutral-800 px-4 py-3">
         <span
           className="h-3.5 w-3.5 shrink-0 rounded-full"
