@@ -6,11 +6,17 @@
 // spaces, marks and Arabic letter forms set aside). In a group the assignee
 // must match too, the same rule the pipeline uses.
 //
-// For each set it keeps the oldest theme (the first kind wins) and moves into
-// it, from every other theme: the item lines, the message links (an origin
-// becomes an evidence link), the circles, sub-tasks and meeting items. A
-// "yes" from review is kept: if a merged theme was accepted, the kept one is
-// accepted too. Then the merged theme is deleted.
+// For each set it keeps the oldest theme id and moves into it, from every
+// other theme: the item lines, the message links (an origin becomes an
+// evidence link), the circles, sub-tasks and meeting items. Then the merged
+// theme is deleted. The kept theme takes:
+//   - kind: on_me when ANY theme in the set is on_me (assignee and creator
+//     from that theme), else the oldest one's kind;
+//   - review: accepted when any theme was accepted (a "yes" is kept);
+//   - due date: the earliest one that is set;
+//   - priority: the highest; confidence: the highest.
+//
+// The whole run is one transaction: all sets merge, or none.
 //
 //	go run ./cmd/theme-merge -db store/messages.db          # dry run: prints the plan
 //	go run ./cmd/theme-merge -db store/messages.db -apply   # does it
@@ -22,7 +28,9 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -33,14 +41,17 @@ import (
 )
 
 type theme struct {
-	ID       int64
-	Title    string
-	Desc     string
-	Chat     string
-	Assignee string
-	Kind     string
-	Review   string
-	Created  int64
+	ID         int64
+	Title      string
+	Desc       string
+	Chat       string
+	Assignee   string
+	Creator    string
+	Kind       string
+	Review     string
+	Priority   string
+	DueAt      int64
+	Confidence float64
 }
 
 func main() {
@@ -57,42 +68,66 @@ func main() {
 		log.Fatalf("open db: %v", err)
 	}
 	defer conn.Close()
+	if _, err := Run(conn, *apply, os.Stdout); err != nil {
+		log.Fatalf("theme-merge: %v", err)
+	}
+}
 
+// Run prints the plan and, with apply, merges every set in one transaction.
+// It returns how many sets it found.
+func Run(conn *sql.DB, apply bool, out io.Writer) (int, error) {
 	sets, err := findSets(conn)
 	if err != nil {
-		log.Fatalf("read themes: %v", err)
+		return 0, fmt.Errorf("read themes: %w", err)
 	}
 	if len(sets) == 0 {
-		fmt.Println("no duplicate open themes")
-		return
+		fmt.Fprintln(out, "no duplicate open themes")
+		return 0, nil
+	}
+	var tx *sql.Tx
+	if apply {
+		if tx, err = conn.Begin(); err != nil {
+			return 0, err
+		}
+		defer tx.Rollback()
 	}
 	moved := 0
 	for _, set := range sets {
-		keep := set[0]
-		fmt.Printf("chat %s  %q\n", keep.Chat, keep.Title)
-		fmt.Printf("  keep  #%d kind=%s review=%s assignee=%s\n", keep.ID, keep.Kind, keep.Review, keep.Assignee)
-		for _, d := range set[1:] {
-			fmt.Printf("  merge #%d kind=%s review=%s assignee=%s\n", d.ID, d.Kind, d.Review, d.Assignee)
+		res := result(set)
+		fmt.Fprintf(out, "chat %s  %q\n", set[0].Chat, set[0].Title)
+		for i, t := range set {
+			verb := "merge"
+			if i == 0 {
+				verb = "keep "
+			}
+			fmt.Fprintf(out, "  %s #%d kind=%s review=%s assignee=%s\n", verb, t.ID, t.Kind, t.Review, t.Assignee)
 		}
-		if *apply {
-			if err := merge(conn, keep, set[1:]); err != nil {
-				log.Fatalf("merge into #%d: %v", keep.ID, err)
+		fmt.Fprintf(out, "  =>   #%d kind=%s review=%s assignee=%s priority=%s due=%d items=%d\n",
+			res.ID, res.Kind, res.Review, res.Assignee, res.Priority, res.DueAt,
+			len(extract.ItemLines(res.Desc)))
+		if tx != nil {
+			if err := merge(tx, res, set[1:]); err != nil {
+				return 0, fmt.Errorf("merge into #%d: %w", res.ID, err)
 			}
 			moved += len(set) - 1
 		}
 	}
-	if *apply {
-		fmt.Printf("merged %d theme(s) into %d\n", moved, len(sets))
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		fmt.Fprintf(out, "merged %d theme(s) into %d\n", moved, len(sets))
 	} else {
-		fmt.Printf("%d set(s) found; dry run, nothing changed (add -apply)\n", len(sets))
+		fmt.Fprintf(out, "%d set(s) found; dry run, nothing changed (add -apply)\n", len(sets))
 	}
+	return len(sets), nil
 }
 
 // findSets groups the open top-level themes by chat and title key (and by
 // assignee in a group). Each set is sorted oldest first.
 func findSets(conn *sql.DB) ([][]theme, error) {
 	rows, err := conn.Query(`SELECT id, title, description, origin_chat_jid, assignee_jid,
-		kind, review_status, created_at FROM tasks
+		creator_jid, kind, review_status, priority, due_at, confidence FROM tasks
 		WHERE status IN ('open','in_progress') AND review_status != 'rejected'
 		  AND parent_id IS NULL AND origin_chat_jid != ''`)
 	if err != nil {
@@ -102,7 +137,8 @@ func findSets(conn *sql.DB) ([][]theme, error) {
 	groups := map[string][]theme{}
 	for rows.Next() {
 		var t theme
-		if err := rows.Scan(&t.ID, &t.Title, &t.Desc, &t.Chat, &t.Assignee, &t.Kind, &t.Review, &t.Created); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &t.Desc, &t.Chat, &t.Assignee, &t.Creator,
+			&t.Kind, &t.Review, &t.Priority, &t.DueAt, &t.Confidence); err != nil {
 			return nil, err
 		}
 		key := extract.TitleKey(t.Title)
@@ -130,32 +166,53 @@ func findSets(conn *sql.DB) ([][]theme, error) {
 	return out, nil
 }
 
-// merge moves everything of dups into keep, in one transaction.
-func merge(conn *sql.DB, keep theme, dups []theme) error {
-	tx, err := conn.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+var priorityRank = map[string]int{"low": 0, "normal": 1, "high": 2}
 
-	desc := keep.Desc
+// result is the kept theme as it will be after the merge.
+func result(set []theme) theme {
+	res := set[0]
 	have := map[string]bool{}
-	for _, l := range extract.ItemLines(desc) {
+	for _, l := range extract.ItemLines(res.Desc) {
 		have[l] = true
 	}
-	accepted := keep.Review == "accepted"
-	for _, d := range dups {
+	for _, t := range set[1:] {
 		var add []string
-		for _, l := range extract.ItemLines(d.Desc) {
+		for _, l := range extract.ItemLines(t.Desc) {
 			if !have[l] {
 				have[l] = true
 				add = append(add, l)
 			}
 		}
-		desc = extract.AppendItemLines(desc, add)
-		if d.Review == "accepted" {
-			accepted = true
+		res.Desc = extract.AppendItemLines(res.Desc, add)
+	}
+	if res.Kind != extract.DirOnMe {
+		for _, t := range set[1:] {
+			if t.Kind == extract.DirOnMe {
+				res.Kind, res.Assignee, res.Creator = t.Kind, t.Assignee, t.Creator
+				break
+			}
 		}
+	}
+	for _, t := range set[1:] {
+		if t.Review == "accepted" {
+			res.Review = "accepted"
+		}
+		if t.DueAt > 0 && (res.DueAt == 0 || t.DueAt < res.DueAt) {
+			res.DueAt = t.DueAt
+		}
+		if priorityRank[t.Priority] > priorityRank[res.Priority] {
+			res.Priority = t.Priority
+		}
+		if t.Confidence > res.Confidence {
+			res.Confidence = t.Confidence
+		}
+	}
+	return res
+}
+
+// merge moves everything of dups into keep and writes keep's new fields.
+func merge(tx *sql.Tx, keep theme, dups []theme) error {
+	for _, d := range dups {
 		stmts := []string{
 			// An origin of the merged theme is one item of the kept one.
 			`INSERT OR IGNORE INTO task_messages (task_id, chat_jid, message_id, role, added_at)
@@ -174,13 +231,9 @@ func merge(conn *sql.DB, keep theme, dups []theme) error {
 			}
 		}
 	}
-	review := keep.Review
-	if accepted {
-		review = "accepted"
-	}
-	if _, err := tx.Exec(`UPDATE tasks SET description = ?, review_status = ?, updated_at = ? WHERE id = ?`,
-		desc, review, time.Now().Unix(), keep.ID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := tx.Exec(`UPDATE tasks SET description = ?, kind = ?, assignee_jid = ?, creator_jid = ?,
+		review_status = ?, due_at = ?, priority = ?, confidence = ?, updated_at = ? WHERE id = ?`,
+		keep.Desc, keep.Kind, keep.Assignee, keep.Creator, keep.Review, keep.DueAt,
+		keep.Priority, keep.Confidence, time.Now().Unix(), keep.ID)
+	return err
 }

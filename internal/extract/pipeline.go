@@ -454,10 +454,17 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				// work (on me), a month later I asked him for two contracts
 				// for it (asked by me); the old direction rule made a second
 				// theme with the same title.
+				//
+				// In a group that is not enough: my request to Ali must not
+				// land in my own theme or in Bob's. There the owner must be
+				// the theme's assignee, or else the old rule holds (the same
+				// direction).
 				target := int64(0)
 				if attach != 0 {
-					if _, ok := findTheme(known, attach); ok {
-						target = attach
+					if t, ok := findTheme(known, attach); ok {
+						if !isGroup || sameParty(owner, t.AssigneeJID) || t.Direction == dir {
+							target = attach
+						}
 					}
 				}
 				// Otherwise code may attach by title, but only inside this
@@ -971,7 +978,9 @@ func similarTheme(known []OpenTheme, title, chatJID, dir, owner string) int64 {
 // asked by me at different times.
 //
 // In a one-to-one chat there are only two people, so the same title is the
-// same work. In a group the owner must match too: my own "عقد الصيانة" and my
+// same work. Accepted risk: a short general title ("الفاتورة", "العقد") can
+// join two different pieces of work with the same person. We take that over
+// a second theme for the same work; review can still split it by hand. In a group the owner must match too: my own "عقد الصيانة" and my
 // request to Ali with the same title are two pieces of work.
 // 0 when there is none.
 func sameTitleTheme(known []OpenTheme, title, chatJID, owner string, isGroup bool) int64 {

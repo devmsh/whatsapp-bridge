@@ -129,3 +129,37 @@ func TestMixedThemeInDirectChatStaysOne(t *testing.T) {
 		t.Errorf("the model's direction sets the kind, got kind=%q assignee=%q", got.Kind, got.AssigneeJID)
 	}
 }
+
+// In a group the model's theme_id is not enough: my request to Sami must not
+// land in my own on_me theme. It makes a new theme for Sami.
+func TestGroupThemeIDNeedsSameOwner(t *testing.T) {
+	st := newStore(t)
+	chat := "team@g.us"
+	seedPeople(t, st, chat)
+	mine, err := st.CreateTask(&db.Task{
+		Title: "عقد الصيانة", OriginChatJID: chat, AssigneeJID: meJID, CreatorJID: saraJID,
+		Kind: extract.DirOnMe, Description: "- mine", ReviewStatus: db.ReviewPending,
+	})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	storeMsg(t, st, db.Message{
+		ID: "SAMI", ChatJID: chat, Sender: meJID, IsFromMe: true,
+		Content:  "@966500000002 جهز عقد الصيانة قبل الخميس",
+		Mentions: `["966500000002@s.whatsapp.net"]`, Timestamp: time.Now().Unix() - 60,
+	})
+	th := theme("عقد الصيانة", extract.DirAskedByMe, item("SAMI", "جهز عقد الصيانة قبل الخميس"))
+	th.ThemeID = mine.ID
+	res := run(t, st, &fakeModel{themes: []extract.ProposedTheme{th}}, chat, 0, false)
+	if res.NewThemes != 1 || res.Attached != 0 {
+		t.Fatalf("want a new theme for Sami, got new=%d attached=%d (%v)",
+			res.NewThemes, res.Attached, res.Rejections)
+	}
+	if res.Tasks[0].AssigneeJID != samiJID {
+		t.Errorf("assignee = %q, want Sami", res.Tasks[0].AssigneeJID)
+	}
+	got, _ := st.GetTask(mine.ID)
+	if got.Description != "- mine" {
+		t.Errorf("my theme got items: %q", got.Description)
+	}
+}
