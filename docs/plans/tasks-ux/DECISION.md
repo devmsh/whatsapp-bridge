@@ -1,6 +1,6 @@
 # Tasks UX revamp — review, decisions, plan
 
-Date: 2026-11-28. Status: decided by the user, being built.
+Date: 2026-11-28. Status: built and live (merge 8bbdf70).
 
 ## Scope (decided by the user, 2026-11-28)
 The Tasks page (filters, list, detail), review of new tasks, and the tasks of one chat
