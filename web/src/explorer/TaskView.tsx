@@ -3,6 +3,7 @@ import {
   api,
   type Circle,
   type Contact,
+  type MaybeDone,
   type Me,
   type Task,
   type TaskDetail,
@@ -233,6 +234,14 @@ export function TaskView({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-1">
+        {!done && task.maybe_done && (
+          <MaybeDoneBox
+            md={task.maybe_done}
+            onSee={() => onOpenMessage(task.maybe_done!.chat_jid, task.maybe_done!.message_id, task.maybe_done!.ts)}
+            onYes={() => safe(() => api.settleMaybeDone(taskId, 'confirm'))}
+            onNo={() => safe(() => api.settleMaybeDone(taskId, 'dismiss'))}
+          />
+        )}
         <div className="mt-3.5 grid grid-cols-[96px_1fr] items-center gap-x-2.5 gap-y-1.5 text-[13px]">
           <span className="text-neutral-400">Who does it</span>
           <span className="relative">
@@ -612,5 +621,79 @@ function PersonPicker({
         </div>
       </div>
     </>
+  )
+}
+
+// evidenceText is the proof's words, without the "[image:path]" marker.
+function evidenceText(s: string): string {
+  return s
+    .split('\n')
+    .map((l) => l.replace(/^\[image:[^\]]*\]\s*/, '').trim())
+    .filter(Boolean)
+    .join(' ')
+}
+
+// MaybeDoneBox: the chat may say the task is finished, but the check was not
+// sure. One click settles it: Yes closes the task, No removes the mark.
+function MaybeDoneBox({
+  md,
+  onSee,
+  onYes,
+  onNo,
+}: {
+  md: MaybeDone
+  onSee: () => void
+  onYes: () => Promise<void>
+  onNo: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async (fn: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await fn()
+    } finally {
+      setBusy(false)
+    }
+  }
+  const who = md.is_from_me ? 'You' : md.sender_name || 'Someone'
+  const when = md.ts ? shortDate(md.ts) + ' ' + clockTime(md.ts) : ''
+  const words = evidenceText(md.evidence)
+  return (
+    <section
+      aria-label="Maybe done"
+      className="mt-3.5 rounded-[10px] border border-sky-600/40 bg-[rgba(14,165,233,.08)] p-3 text-[13px]"
+    >
+      <h5 className="text-[12.5px] font-semibold text-sky-700 [[data-theme=dark]_&]:text-sky-300">Maybe done</h5>
+      <p className="mt-1 text-neutral-300">
+        <span dir="auto" className="font-medium text-neutral-100">{who}</span>
+        {when && <span className="text-neutral-500">, {when}</span>}
+        {words && ':'}
+      </p>
+      {words && (
+        <p dir="auto" className="mt-1 line-clamp-4 text-start text-neutral-200">
+          {words}
+        </p>
+      )}
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <button
+          disabled={busy}
+          onClick={() => run(onYes)}
+          className="rounded-md bg-emerald-600 px-2.5 py-1 text-[12.5px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+        >
+          Yes, it's done
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => run(onNo)}
+          className="rounded-md border border-neutral-700 px-2.5 py-1 text-[12.5px] text-neutral-200 hover:bg-neutral-900 disabled:opacity-60"
+        >
+          No
+        </button>
+        <button onClick={onSee} className="ms-auto text-[12px] text-emerald-600 hover:underline">
+          See message
+        </button>
+      </div>
+    </section>
   )
 }

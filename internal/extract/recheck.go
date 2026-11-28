@@ -28,6 +28,10 @@ type RecheckResult struct {
 	Errors      int // model calls that failed
 	LastError   string
 	Completions []ProposedCompletion
+	// MaybeDone are the completions the model was not sure of (0.5 to 0.8):
+	// with !DryRun each one is saved as a "Maybe done" mark. A message the
+	// user dismissed for a task is left out.
+	MaybeDone []ProposedCompletion
 }
 
 // RecheckPlan is the open tasks of a chat and where the recheck starts.
@@ -139,6 +143,7 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 		chunks = rankChunks(chunks)
 	}
 	closed := map[int64]bool{}
+	maybe := map[int64]bool{} // one "Maybe done" per task in a recheck
 	remaining := func() []OpenTask {
 		var o []OpenTask
 		for _, t := range open {
@@ -158,6 +163,9 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 		}
 		for _, c := range DoneReplies(chunk.Lines, still) {
 			if !afterStart(chunk, c, starts) {
+				continue
+			}
+			if dismissedProof(d.Store, chunk, c, still, chatJID) {
 				continue
 			}
 			closed[c.TaskID] = true
@@ -181,7 +189,26 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 			continue
 		}
 		for _, c := range out.Completions {
-			if closed[c.TaskID] || !verifyCompletion(chunk, c, still) || !afterStart(chunk, c, starts) {
+			if closed[c.TaskID] || !afterStart(chunk, c, starts) {
+				continue
+			}
+			switch judgeCompletion(chunk, c, still) {
+			case verdictNo:
+				continue
+			case verdictMaybe:
+				// The task stays open: a later chunk may still close it.
+				c = pointAtFile(chunk, c, still)
+				if maybe[c.TaskID] || d.Store.WasSuggested(c.TaskID, chatJID, trimHash(c.EvidenceID)) {
+					continue
+				}
+				maybe[c.TaskID] = true
+				res.MaybeDone = append(res.MaybeDone, c)
+				if !d.DryRun {
+					suggestMaybeDone(d.Store, c, chatJID)
+				}
+				continue
+			}
+			if dismissedProof(d.Store, chunk, c, still, chatJID) {
 				continue
 			}
 			closed[c.TaskID] = true
@@ -191,6 +218,14 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 			}
 		}
 	}
+	// A task a later chunk closed is not "maybe" any more.
+	kept := res.MaybeDone[:0]
+	for _, c := range res.MaybeDone {
+		if !closed[c.TaskID] {
+			kept = append(kept, c)
+		}
+	}
+	res.MaybeDone = kept
 	return res, nil
 }
 

@@ -347,6 +347,24 @@ CREATE INDEX IF NOT EXISTS idx_task_messages_task ON task_messages(task_id);
 CREATE INDEX IF NOT EXISTS idx_task_messages_chat ON task_messages(chat_jid);
 CREATE INDEX IF NOT EXISTS idx_task_messages_msg ON task_messages(message_id, chat_jid);
 
+-- task_suggestions are guesses the user settles with one click. Today only
+-- kind 'maybe_done': the completion check found proof it was not sure of
+-- (confidence 0.5 to 0.8), so the task stays open and waits for a yes or no.
+-- A dismissed row stays: the same message never suggests it again.
+CREATE TABLE IF NOT EXISTS task_suggestions (
+    task_id    INTEGER NOT NULL,
+    chat_jid   TEXT    NOT NULL,
+    message_id TEXT    NOT NULL,
+    kind       TEXT    NOT NULL DEFAULT 'maybe_done',
+    confidence REAL    NOT NULL DEFAULT 0,
+    evidence   TEXT    NOT NULL DEFAULT '',
+    status     TEXT    NOT NULL DEFAULT 'pending', -- pending | confirmed | dismissed
+    created_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (task_id, chat_jid, message_id, kind),
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_task_suggestions_status ON task_suggestions(kind, status);
+
 -- task_circles pins a task to circles.
 CREATE TABLE IF NOT EXISTS task_circles (
     task_id   INTEGER NOT NULL,

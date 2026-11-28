@@ -45,6 +45,9 @@ type Result struct {
 	Verified    int
 	Rejected    int
 	Completions int
+	// MaybeDone counts claimed completions the model was not sure of
+	// (confidence 0.5 to 0.8): the task got a "Maybe done" mark, not closed.
+	MaybeDone int
 	// NewThemes and Attached split Verified: a theme that became a new task,
 	// and one whose items were added to an open task.
 	NewThemes int
@@ -220,7 +223,23 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		}
 		kept := 0
 		for _, c := range cOut.Completions {
-			if !verifyCompletion(chunk, c, open) {
+			switch judgeCompletion(chunk, c, open) {
+			case verdictNo:
+				continue
+			case verdictMaybe:
+				// Not sure: the task stays open (and watched) with a
+				// "Maybe done" mark for the user.
+				c = pointAtFile(chunk, c, open)
+				if d.Store.WasSuggested(c.TaskID, spec.ChatJID, trimHash(c.EvidenceID)) {
+					continue
+				}
+				if !d.DryRun {
+					suggestMaybeDone(d.Store, c, spec.ChatJID)
+				}
+				res.MaybeDone++
+				continue
+			}
+			if dismissedProof(d.Store, chunk, c, open, spec.ChatJID) {
 				continue
 			}
 			kept++
@@ -244,6 +263,9 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		// Completions code can settle on its own: a reply to a task's origin
 		// saying "تم" needs no model and admits no doubt.
 		for _, c := range DoneReplies(chunk.Lines, open) {
+			if dismissedProof(d.Store, chunk, c, open, spec.ChatJID) {
+				continue
+			}
 			if !d.DryRun {
 				completeTask(d.Store, c, spec.ChatJID)
 			}
@@ -659,13 +681,48 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 	return res, nil
 }
 
-// verifyCompletion holds a claimed completion to the same standard as a task:
-// the words must be in the message named, and the task must be one we asked
-// about.
+// The confidence bars of a claimed completion. At closeBar or more the code
+// closes the task. From maybeBar up to closeBar the task stays open and gets
+// a "Maybe done" mark with the proof, for the user to settle with one click.
+const (
+	closeBar = 0.8
+	maybeBar = 0.5
+)
+
+// completionVerdict is what the code does with a claimed completion.
+type completionVerdict int
+
+const (
+	verdictNo    completionVerdict = iota // drop it
+	verdictMaybe                          // mark the task "Maybe done"
+	verdictClose                          // close the task
+)
+
+// verifyCompletion says a claimed completion may close the task.
 func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
-	if p.Confidence < 0.8 {
-		return false
+	return judgeCompletion(c, p, open) == verdictClose
+}
+
+// judgeCompletion holds a claimed completion to the same standard as a task:
+// the words must be in the message named, and the task must be one we asked
+// about. The code checks are the same for both bars; only the confidence
+// decides between close and maybe.
+func judgeCompletion(c Chunk, p ProposedCompletion, open []OpenTask) completionVerdict {
+	if p.Confidence < maybeBar {
+		return verdictNo
 	}
+	if !checkCompletion(c, p, open) {
+		return verdictNo
+	}
+	if p.Confidence >= closeBar {
+		return verdictClose
+	}
+	return verdictMaybe
+}
+
+// checkCompletion is the code checks of a claimed completion, without the
+// confidence.
+func checkCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	id := trimHash(p.EvidenceID)
 	known := false
 	var task OpenTask
@@ -899,10 +956,76 @@ func trimHash(s string) string {
 	return s
 }
 
+// pointAtFile picks the message a "Maybe done" mark points at. When the
+// model named the words that came with a sent file or image ("بس قعدت اخلص
+// عقدك" a few minutes after two screenshots), the file is the proof the user
+// must look at. So the mark points at the first file or image the same
+// person sent within the 15 minutes before those words (one that could
+// count as proof for this task). Else it keeps the message the model named.
+// Only for a mark: closing a task keeps the model's message.
+func pointAtFile(c Chunk, p ProposedCompletion, open []OpenTask) ProposedCompletion {
+	var task OpenTask
+	for _, t := range open {
+		if t.ID == p.TaskID {
+			task = t
+		}
+	}
+	id := trimHash(p.EvidenceID)
+	idx := -1
+	for i, l := range c.Lines {
+		if l.MessageID == id && !l.Context {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || isSentMedia(c.Lines[idx]) {
+		return p
+	}
+	named := c.Lines[idx]
+	file := ""
+	for i := idx - 1; i >= 0; i-- {
+		l := c.Lines[i]
+		if named.TS-l.TS > 15*60 {
+			break
+		}
+		if l.Context || l.SenderJID != named.SenderJID || !isSentMedia(l) {
+			continue
+		}
+		if afterAsk(c, task, l) && fileFromParty(c, task, l) && task.OriginMessageID != l.MessageID {
+			file = l.MessageID
+		}
+	}
+	if file != "" {
+		p.EvidenceID = file
+	}
+	return p
+}
+
+// suggestMaybeDone saves a "Maybe done" mark. A message the user already
+// dismissed for this task is never saved again (the row stays). It says
+// whether a new mark was saved.
+func suggestMaybeDone(store *db.Store, c ProposedCompletion, chatJID string) bool {
+	ok, _ := store.AddMaybeDone(c.TaskID, chatJID, trimHash(c.EvidenceID), c.Confidence, c.Evidence)
+	return ok
+}
+
+// dismissedProof says the user already said "No" to this message for this
+// task: the message the model named, or the file a mark would point at. Such
+// a message never closes the task, at any confidence.
+func dismissedProof(store *db.Store, c Chunk, p ProposedCompletion, open []OpenTask, chatJID string) bool {
+	if store.WasDismissed(p.TaskID, chatJID, trimHash(p.EvidenceID)) {
+		return true
+	}
+	f := pointAtFile(c, p, open)
+	return store.WasDismissed(p.TaskID, chatJID, trimHash(f.EvidenceID))
+}
+
 func completeTask(store *db.Store, c ProposedCompletion, chatJID string) {
 	// The 'completion' role is what marks the task done, including when the
 	// news arrives in a different chat from the one that created it.
-	_ = store.LinkTaskMessage(c.TaskID, chatJID, trimHash(c.EvidenceID), "completion")
+	if store.LinkTaskMessage(c.TaskID, chatJID, trimHash(c.EvidenceID), "completion") == nil {
+		store.SupersedeMaybeDone(c.TaskID)
+	}
 }
 
 func watermark(store *db.Store, chatJID string) int64 {

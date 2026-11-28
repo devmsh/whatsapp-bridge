@@ -67,6 +67,7 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		out := tasks[:0]
 		for _, t := range tasks {
 			if priv.keep(t.ID, t.OriginChatJID) {
+				priv.stripMaybeDone(&t)
 				out = append(out, t)
 			}
 		}
@@ -157,6 +158,18 @@ func (p taskPrivacy) chatBlocked(chat string) bool {
 	return false
 }
 
+// hiddenChat says a chat must not show in a locked request.
+func (p taskPrivacy) hiddenChat(chat string) bool {
+	return !p.unlocked && p.forms[chat]
+}
+
+// stripMaybeDone drops a "maybe done" whose proof is in a hidden chat.
+func (p taskPrivacy) stripMaybeDone(t *db.Task) {
+	if t.MaybeDone != nil && p.hiddenChat(t.MaybeDone.ChatJID) {
+		t.MaybeDone = nil
+	}
+}
+
 func (p taskPrivacy) keep(id int64, origin string) bool {
 	if p.unlocked {
 		return p.forms[origin]
@@ -183,6 +196,7 @@ func (s *Server) handleTaskCounts(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 500, err.Error())
 		return
 	}
+	c.MaybeDone = s.store.CountMaybeDone(chat, priv.keep, priv.hiddenChat)
 	jsonOK(w, c)
 }
 
@@ -218,6 +232,8 @@ func (s *Server) handleTaskByID(w http.ResponseWriter, r *http.Request) {
 		s.handleTaskCircles(w, r, id)
 	case "review":
 		s.handleTaskReview(w, r, id)
+	case "maybe-done":
+		s.handleTaskMaybeDone(w, r, id)
 	default:
 		s.handleTaskEntity(w, r, id)
 	}
@@ -245,6 +261,50 @@ func (s *Server) handleTaskReview(w http.ResponseWriter, r *http.Request, id int
 	jsonOK(w, t)
 }
 
+// handleTaskMaybeDone settles a "maybe done" with one click. confirm closes
+// the task with the proof linked as its completion; dismiss removes the mark,
+// and the same message never suggests it again.
+// POST /api/v2/tasks/{id}/maybe-done  {"action":"confirm"|"dismiss"}
+func (s *Server) handleTaskMaybeDone(w http.ResponseWriter, r *http.Request, id int64) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		jsonError(w, 400, "invalid JSON")
+		return
+	}
+	t, err := s.store.GetTask(id)
+	if err != nil || t == nil {
+		jsonError(w, 404, "task not found")
+		return
+	}
+	priv := s.taskPrivacy(r)
+	if !priv.keep(t.ID, t.OriginChatJID) {
+		jsonError(w, 404, "task not found")
+		return
+	}
+	switch req.Action {
+	case "confirm":
+		err = s.store.ConfirmMaybeDone(id)
+	case "dismiss":
+		err = s.store.DismissMaybeDone(id)
+	default:
+		jsonError(w, 400, "action must be confirm or dismiss")
+		return
+	}
+	if err != nil {
+		jsonError(w, 409, err.Error())
+		return
+	}
+	full, _ := s.store.GetTask(id)
+	priv.stripMaybeDone(full)
+	jsonOK(w, full)
+}
+
 // handleTaskEntity: GET detail (+messages), PUT update, DELETE.
 func (s *Server) handleTaskEntity(w http.ResponseWriter, r *http.Request, id int64) {
 	switch r.Method {
@@ -262,6 +322,7 @@ func (s *Server) handleTaskEntity(w http.ResponseWriter, r *http.Request, id int
 		if msgs == nil {
 			msgs = []db.TaskMessageLink{}
 		}
+		s.taskPrivacy(r).stripMaybeDone(t)
 		jsonOK(w, map[string]interface{}{"task": t, "messages": msgs})
 	case http.MethodPut:
 		t, err := s.store.GetTask(id)

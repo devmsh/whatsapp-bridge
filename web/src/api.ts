@@ -620,6 +620,20 @@ export interface Task {
   evidence: string // the words that caused an extracted task
   engine: string
   confidence: number
+  // Proof the task may be finished, waiting for a yes or no. null when none.
+  maybe_done?: MaybeDone | null
+}
+
+// MaybeDone: the completion check found proof it was not sure of (0.5 to
+// 0.8). The task stays open until the user says yes or no.
+export interface MaybeDone {
+  chat_jid: string
+  message_id: string
+  confidence: number
+  evidence: string
+  ts: number // the message time (0 when not stored)
+  sender_name: string
+  is_from_me: boolean
 }
 
 export type TaskKind = 'on_me' | 'asked_by_me' | 'team_client' | ''
@@ -634,6 +648,7 @@ export interface TaskCounts {
   not_a_task: number
   overdue: number
   due_soon: number
+  maybe_done: number // open tasks with proof waiting for a yes or no
 }
 
 // GET /api/v2/me — the account owner in both forms.
@@ -1542,6 +1557,10 @@ export const api = {
     const res = await fetch('/api/v2/me')
     return res.json()
   },
+  // Settle a "Maybe done": confirm closes the task with the proof as its
+  // completion; dismiss removes the mark for good.
+  settleMaybeDone: (id: number, action: 'confirm' | 'dismiss') =>
+    postBody<Task>(`/api/v2/tasks/${id}/maybe-done`, { action }),
   reviewTask: (id: number, review: TaskReviewStatus) =>
     postBody<Task>(`/api/v2/tasks/${id}/review`, { review_status: review }),
   createTask: (body: {
