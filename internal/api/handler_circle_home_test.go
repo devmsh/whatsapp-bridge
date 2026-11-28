@@ -103,6 +103,92 @@ func TestCircleHome(t *testing.T) {
 	if code := call(t, s.handleCircleByID, "GET", "/api/v2/circles/9999/home", nil, nil); code != 404 {
 		t.Fatalf("missing circle: %d", code)
 	}
+
+	// Rolled-up rows say which sub-circle they come from ("in ZOD").
+	if h.Tasks[0].CircleID != child.ID || h.Tasks[0].CircleName != "ZOD" {
+		t.Fatalf("task from %d %q", h.Tasks[0].CircleID, h.Tasks[0].CircleName)
+	}
+	for _, n := range h.NeedsYou {
+		if n.CircleID != child.ID || n.CircleName != "ZOD" {
+			t.Fatalf("need %s from %d %q", n.Kind, n.CircleID, n.CircleName)
+		}
+	}
+	// On ZOD itself there is no chip.
+	var ch db.CircleHome
+	call(t, s.handleCircleByID, "GET", fmt.Sprintf("/api/v2/circles/%d/home", child.ID), nil, &ch)
+	if len(ch.Tasks) != 1 || ch.Tasks[0].CircleID != 0 || ch.Tasks[0].CircleName != "" {
+		t.Fatalf("child task %+v", ch.Tasks)
+	}
+	for _, n := range ch.NeedsYou {
+		if n.CircleID != 0 {
+			t.Fatalf("child need %+v", n)
+		}
+	}
+}
+
+// TestCircleCounts checks the one-call tree counts match the circle home of
+// every circle, and the next meeting rolls up to the parent.
+func TestCircleCounts(t *testing.T) {
+	s, st := tasksServer(t)
+	now := time.Now().Unix()
+	parent, _ := st.CreateCircle("BIV", "#111", "")
+	child, _ := st.CreateCircle("ZOD", "#222", "")
+	other, _ := st.CreateCircle("Solo", "#333", "")
+	st.AddCircleMember(parent.ID, db.MemberCircle, fmt.Sprint(child.ID))
+
+	st.DB.Exec(`INSERT INTO groups (jid, name) VALUES ('zod@g.us', 'ZOD team'), ('priv@g.us', 'Private')`)
+	st.StoreChat(&db.Chat{JID: "zod@g.us", Name: "ZOD team", LastMessageAt: now - 3600})
+	st.StoreChat(&db.Chat{JID: "priv@g.us", Name: "Private", LastMessageAt: now - 3600})
+	st.StoreChat(&db.Chat{JID: tSami, Name: "Sami", LastMessageAt: now - 600})
+	st.AddCircleMember(child.ID, db.MemberGroup, "zod@g.us")
+	st.AddCircleMember(child.ID, db.MemberGroup, "priv@g.us")
+	st.DB.Exec(`INSERT INTO group_participants (group_jid, jid, phone) VALUES ('zod@g.us', '222222@lid', '966500000002')`)
+	st.HideChat("priv@g.us")
+	st.DB.Exec(`INSERT INTO messages (id, chat_jid, sender, content, timestamp, is_from_me) VALUES ('m1', ?, ?, 'hi?', ?, 0)`,
+		tSami, tSami, now-600)
+
+	overdue, _ := st.CreateTask(&db.Task{Title: "overdue in ZOD", DueAt: now - 86400, OriginChatJID: "zod@g.us", Kind: db.KindOnMe})
+	db.SetTaskCircleLinks(st.DB, overdue.ID, []db.TaskCircleLink{{CircleID: child.ID, Source: db.LinkChat}})
+	secret, _ := st.CreateTask(&db.Task{Title: "secret", OriginChatJID: "priv@g.us", Kind: db.KindAskedByMe})
+	db.SetTaskCircleLinks(st.DB, secret.ID, []db.TaskCircleLink{{CircleID: child.ID, Source: db.LinkChat}})
+	mine, _ := st.CreateTask(&db.Task{Title: "BIV own", Kind: db.KindAskedByMe})
+	db.SetTaskCircleLinks(st.DB, mine.ID, []db.TaskCircleLink{{CircleID: parent.ID, Source: db.LinkChat}})
+
+	// Meetings: one soon in ZOD, a cancelled one sooner, one in 20 days in BIV.
+	soon, later := now+3*86400, now+20*86400
+	st.DB.Exec(`INSERT INTO meetings (id, title, status, starts_at) VALUES (1, 'soon', 'proposed', ?), (2, 'off', 'cancelled', ?), (3, 'later', 'proposed', ?)`,
+		soon, now+86400, later)
+	st.DB.Exec(`INSERT INTO meeting_circles (meeting_id, circle_id, added_at) VALUES (1, ?, 0), (2, ?, 0), (3, ?, 0)`,
+		child.ID, child.ID, parent.ID)
+
+	var rows []db.CircleRowCounts
+	if code := call(t, s.handleCircleCounts, "GET", "/api/v2/circles/counts", nil, &rows); code != 200 {
+		t.Fatalf("counts: %d", code)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows %+v", rows)
+	}
+	by := map[int64]db.CircleRowCounts{}
+	for _, r := range rows {
+		by[r.ID] = r
+	}
+	for _, id := range []int64{parent.ID, child.ID, other.ID} {
+		var h db.CircleHome
+		call(t, s.handleCircleByID, "GET", fmt.Sprintf("/api/v2/circles/%d/home", id), nil, &h)
+		r := by[id]
+		if r.NeedsYou != h.Counts.NeedsYou || r.OpenTasks != h.Counts.OpenTasks.Total {
+			t.Fatalf("circle %d: counts %+v, home %+v", id, r, h.Counts)
+		}
+	}
+	if by[parent.ID].OpenTasks != 2 || by[child.ID].OpenTasks != 1 || by[parent.ID].NeedsYou == 0 {
+		t.Fatalf("roll-up %+v", by)
+	}
+	if by[child.ID].NextMeeting != soon || by[parent.ID].NextMeeting != soon || by[other.ID].NextMeeting != 0 {
+		t.Fatalf("next meeting %+v (soon %d)", by, soon)
+	}
+	if code := call(t, s.handleCircleCounts, "POST", "/api/v2/circles/counts", nil, nil); code != 405 {
+		t.Fatalf("post: %d", code)
+	}
 }
 
 // TestManualTaskTakesChatCircle: a manual task made in a circle group chat

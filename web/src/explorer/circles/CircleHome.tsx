@@ -33,6 +33,22 @@ import { CircleSettingsTab, splitNotes } from './CircleSettingsTab'
 import { AddMembers } from './AddMembers'
 
 const EMPTY: Task[] = []
+
+// A home row rolled up from a sub-circle says which one ("in MoFA"). The
+// fields are empty when the row is in the open circle itself.
+type FromCircle = { circle_id?: number; circle_name?: string }
+
+// FromChip is the small "in <sub-circle>" tag on a rolled-up row.
+function FromChip({ name }: { name?: string }) {
+  if (!name) return null
+  return (
+    <span className="inline-flex max-w-[12rem] shrink-0 items-center rounded-full border border-neutral-800 px-[7px] text-[11.5px] text-neutral-400">
+      <span className="truncate">
+        in <bdi>{name}</bdi>
+      </span>
+    </span>
+  )
+}
 const user = (j: string) => j.split('@')[0].split(':')[0]
 
 type Panel =
@@ -374,6 +390,14 @@ export function CircleHome({
     if (c && !c.endsWith('@g.us') && !isMine(c, me)) return { name: nameMap.get(c) || 'them', jid: c }
     return null
   }
+  // fromCircles: for a task rolled up from a sub-circle, that one circle,
+  // so the row shows an "in MoFA" chip (a link to it). Else none.
+  const fromCircles = (t: Task): Circle[] | undefined => {
+    const f = t as Task & FromCircle
+    if (!f.circle_id || !f.circle_name || f.circle_id === circleId) return undefined
+    const c = circles.find((x) => x.id === f.circle_id)
+    return [{ ...(c || ({ id: f.circle_id, color: '' } as Circle)), name: 'in ' + (c?.name || f.circle_name) }]
+  }
   const kindOf = (t: Task): TaskTab => (t.kind === '' ? 'on_me' : t.kind)
   const openTasks = acts.view
     .filter((t) => (isOpen(t) && t.review_status !== 'rejected') || acts.linger.has(t.id))
@@ -612,7 +636,7 @@ export function CircleHome({
     </div>
   )
 
-  const needRow = (n: NeedItem, i: number) => {
+  const needRow = (n: NeedItem & FromCircle, i: number) => {
     const t = n.task_id ? taskById.get(n.task_id) : undefined
     let badge = ''
     let cls = ''
@@ -692,9 +716,14 @@ export function CircleHome({
               <bdi>{title}</bdi>
             </span>
           </span>
-          {meta && (
-            <span dir="auto" className="line-clamp-2 text-xs text-neutral-400">
-              {meta}
+          {(meta || n.circle_name) && (
+            <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              {meta && (
+                <span dir="auto" className="line-clamp-2 text-xs text-neutral-400">
+                  {meta}
+                </span>
+              )}
+              <FromChip name={n.circle_name} />
             </span>
           )}
         </button>
@@ -900,6 +929,7 @@ export function CircleHome({
               me={me}
               badge
               selected={panel?.kind === 'task' && panel.id === t.id}
+              circles={fromCircles(t)}
               leaving={acts.leaving.has(t.id)}
               onOpen={() => showPanel({ kind: 'task', id: t.id })}
               onToggleDone={() => acts.toggleDone(t)}
@@ -1004,7 +1034,8 @@ export function CircleHome({
   if (panel?.kind === 'chat') {
     panelBody = (
       <div className="flex h-full min-h-0 flex-col">
-        {closeBar(<span className="text-neutral-400">Chat in <bdi>{circle?.name}</bdi></span>)}
+        {/* No title bar of its own: the chat header is the panel header
+            (with Back on a phone, Close on a wide screen), like the mockup. */}
         <div className="@container/chat relative flex min-h-0 flex-1">
           <div className="min-w-0 flex-1">
           <MessageThread
@@ -1031,6 +1062,7 @@ export function CircleHome({
             pendingJumpId={panel.jump || null}
             onJumpHandled={() => setPanel((p) => (p?.kind === 'chat' ? { ...p, jump: undefined } : p))}
             onSent={onSent}
+            onClosePanel={() => setPanel(null)}
           />
           </div>
         </div>
