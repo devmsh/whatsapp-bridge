@@ -124,6 +124,7 @@ export function ChatTasksPanel({
             me={me}
             badge
             hideChat={!showChat}
+            circles={circles}
             selected={detail === t.id}
             leaving={acts.leaving.has(t.id)}
             onOpen={() => setDetail(t.id)}

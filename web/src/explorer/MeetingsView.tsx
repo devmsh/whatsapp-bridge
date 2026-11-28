@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, type Meeting, type MeetingChange, type MeetingItem } from '../api'
+import { api, type Circle, type Meeting, type MeetingChange, type MeetingItem } from '../api'
+import { descendantIds, flattenCircleTree } from './circleTree'
+import { CircleChipLink, openCircle } from './circles/CircleLinks'
 
 // The Meetings screen: a list on the left of the main pane, one meeting open on
 // the right. A meeting carries more than a task does — people, an agenda,
@@ -670,21 +672,9 @@ function MeetingDetail({
         {(meeting.circles?.length || 0) > 0 && (
           <div className="flex gap-3">
             <dt className="w-24 shrink-0 text-neutral-500">Circles</dt>
-            <dd className="min-w-0 flex-1">
+            <dd className="flex min-w-0 flex-1 flex-wrap gap-1.5">
               {meeting.circles!.map((c) => (
-                <button
-                  key={c.id}
-                  dir="auto"
-                  onClick={() => onOpenCircle?.(c.id)}
-                  title="Open this circle"
-                  className="mr-1.5 inline-flex items-center gap-1.5 rounded-full bg-neutral-900 px-2 py-0.5 text-xs text-neutral-300 transition hover:bg-neutral-800"
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: c.color || '#737373' }}
-                  />
-                  {c.name}
-                </button>
+                <CircleChipLink key={c.id} circle={c} go={onOpenCircle ?? openCircle} />
               ))}
             </dd>
           </div>
@@ -782,8 +772,25 @@ export function MeetingsView({
   onOpenChat: (jid: string) => void
   onOpenCircle?: (id: number) => void
 }) {
-  const [meetings, setMeetings] = useState<Meeting[]>([])
+  const [allMeetings, setMeetings] = useState<Meeting[]>([])
   const [current, setCurrent] = useState<Meeting | null>(null)
+  // Circle filter: one circle and its sub-circles (a parent shows its
+  // sub-circles' meetings, the same rule as Tasks and the circle home).
+  const [circles, setCircles] = useState<Circle[]>([])
+  const [circleId, setCircleId] = useState<number | null>(null)
+  useEffect(() => {
+    api.circles().then((cs) => setCircles(cs || [])).catch(() => setCircles([]))
+  }, [])
+  const circleOptions = useMemo(() => flattenCircleTree(circles), [circles])
+  const meetings = useMemo(() => {
+    if (circleId == null) return allMeetings
+    const scope = new Set([circleId, ...descendantIds(circles, circleId)])
+    return allMeetings.filter((m) => (m.circles || []).some((c) => scope.has(c.id)))
+  }, [allMeetings, circleId, circles])
+  // A deleted circle drops the filter.
+  useEffect(() => {
+    if (circleId != null && circles.length && !circles.some((c) => c.id === circleId)) setCircleId(null)
+  }, [circles, circleId])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<'all' | 'upcoming' | 'review'>('upcoming')
 
@@ -1008,6 +1015,38 @@ export function MeetingsView({
             {pending > 0 && ` · ${pending} to review`}
           </div>
         </header>
+        {circleOptions.length > 0 && (
+          <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2">
+            <label htmlFor="meetings-circle" className="text-xs text-neutral-400">
+              Circle
+            </label>
+            <select
+              id="meetings-circle"
+              value={circleId ?? ''}
+              onChange={(e) => {
+                autoScroll.current = true
+                setCircleId(e.target.value ? Number(e.target.value) : null)
+              }}
+              className="min-w-0 flex-1 rounded-md border border-neutral-800 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-emerald-600"
+            >
+              <option value="">All circles</option>
+              {circleOptions.map((o) => (
+                <option key={o.id + ':' + o.label} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            {circleId != null && (
+              <button
+                onClick={() => (onOpenCircle ?? openCircle)(circleId)}
+                title="Open this circle"
+                className="shrink-0 text-xs text-emerald-600 hover:text-emerald-700 hover:underline"
+              >
+                Open ›
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex gap-1 border-b border-neutral-800 px-2 py-2">
           {(['upcoming', 'review', 'all'] as const).map((f) => (
             <button

@@ -466,16 +466,22 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   //
   // Modals still get first refusal: if one is open, Esc closes it and this
   // does nothing, so a single Esc never both closes a dialog AND relocks.
+  // A circle page is on screen (not Suggestions or Unsorted).
+  const onCirclePage = tab === 'circles' && circleId != null && !recoOpen && !unassignedOpen
+
   useEffect(() => {
     const anyOverlayOpen = () =>
       showSettings || showPrivacy || showSelfProfile ||
       showNewsletters || showShortcuts || showCompose || dndOpen ||
       showProfiling || showBriefing || showStarred || showQuickReplies ||
       showWorkingHours || showUnlock || recoOpen ||
-      hideTarget !== null || unlockPrompt !== null || selectedTask !== null
-    // The circle page and Focus are not overlays here. Their own Escape
-    // steps stand aside while hidden chats are unlocked, so the first
-    // Escape relocks. The relock goes to the normal list.
+      hideTarget !== null || unlockPrompt !== null ||
+      // The task panel is hidden while a circle page is on screen (a circle
+      // link opens the page and keeps the task for Back), so it is not an
+      // open overlay then. The circle page itself is not an overlay: its own
+      // Escape steps stand aside while hidden chats are unlocked, so the first
+      // Escape relocks, and the relock goes to the normal list.
+      (selectedTask !== null && !onCirclePage)
 
     async function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape' || e.defaultPrevented) return
@@ -502,7 +508,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     showSettings, showPrivacy, showSelfProfile, showNewsletters,
     showShortcuts, showCompose, dndOpen, showProfiling, showBriefing,
     showStarred, showQuickReplies, showWorkingHours, showUnlock, recoOpen,
-    hideTarget, unlockPrompt, selectedTask,
+    hideTarget, unlockPrompt, selectedTask, onCirclePage,
   ])
 
   // Escape, last step: turn Focus off. Overlays, menus and the circle side
@@ -559,13 +565,15 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
 
   // The chat on screen: the circle page's side panel chat while a circle
   // page is open, else the open chat.
-  const onCirclePage = tab === 'circles' && circleId != null && !recoOpen && !unassignedOpen
   // On the Circles tab with no circle open, the main pane shows "Pick a
   // circle" (or Suggestions / Unsorted), not the last chat.
   const visibleJid = onCirclePage ? circleChat : tab === 'circles' ? null : selected
 
   // Tell the macOS shell which chat is on screen so it can suppress banners
   // for the thread the user is already reading.
+  // While a circle page is open, visibleJid is the chat in its side panel
+  // (or none), even when `selected` is still set (a circle link keeps it for
+  // Back). When the page closes, this runs again and reports `selected`.
   useEffect(() => {
     ;(window as any).webkit?.messageHandlers?.app?.postMessage({
       type: 'visible-chat',

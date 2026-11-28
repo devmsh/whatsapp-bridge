@@ -116,6 +116,8 @@ func (s *Server) handleChatByJID(w http.ResponseWriter, r *http.Request) {
 		s.handleChatCalls(w, r, jid)
 	case "client":
 		s.handleChatClient(w, r, jid)
+	case "circles-info":
+		s.handleChatCirclesInfo(w, r, jid)
 	default:
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w)
