@@ -358,7 +358,7 @@ func (s *Server) extractChats(ctx context.Context, run *Run, jobs []chatJob, don
 		return true
 	}
 
-	deps := extract.Deps{Store: s.store, Extractor: ex, Loc: extractLocation()}
+	deps := extract.Deps{Store: s.store, Extractor: ex, Loc: extractLocation(), Circles: s.circleClassifier()}
 	total := extract.Result{Rejections: map[extract.RejectReason]int{}}
 	kept := []chatOutcome{}
 	dead, read, failed := 0, 0, 0

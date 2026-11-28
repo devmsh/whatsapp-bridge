@@ -56,6 +56,8 @@ type Task struct {
 	RequestedAt  int64   `json:"requested_at"`
 	MessageCount int     `json:"message_count"`        // computed
 	CircleIDs    []int64 `json:"circle_ids,omitempty"` // computed
+	// CircleLinks are the same circles with how each link was made.
+	CircleLinks []TaskCircleLink `json:"circle_links,omitempty"`
 	// Computed for the UI: names of the people and the origin chat, and the
 	// item lines ("- text") of the description.
 	OwnerName     string   `json:"owner_name"`
@@ -159,7 +161,8 @@ func (s *Store) GetTask(id int64) (*Task, error) {
 		return nil, err
 	}
 	s.DB.QueryRow(`SELECT COUNT(*) FROM task_messages WHERE task_id = ?`, id).Scan(&t.MessageCount)
-	t.CircleIDs = s.taskCircleIDs(id)
+	t.CircleLinks = s.TaskCircleLinks(id)
+	t.CircleIDs = linkIDs(t.CircleLinks)
 	one := []Task{*t}
 	s.enrichTasks(one)
 	*t = one[0]
@@ -182,7 +185,8 @@ func (s *Store) scanTaskList(rows *sql.Rows) ([]Task, error) {
 	// enrich counts + circles
 	for i := range out {
 		s.DB.QueryRow(`SELECT COUNT(*) FROM task_messages WHERE task_id = ?`, out[i].ID).Scan(&out[i].MessageCount)
-		out[i].CircleIDs = s.taskCircleIDs(out[i].ID)
+		out[i].CircleLinks = s.TaskCircleLinks(out[i].ID)
+		out[i].CircleIDs = linkIDs(out[i].CircleLinks)
 	}
 	s.enrichTasks(out)
 	return out, nil
@@ -297,44 +301,31 @@ func (s *Store) ListTasksFiltered(f TaskFilter) ([]Task, error) {
 	return s.scanTaskList(rows)
 }
 
-// TasksForCircle returns tasks pinned to the circle or whose linked chats belong
-// to it (including nested circles).
+// TasksForCircle returns the tasks of a circle and its sub-circles. See
+// TasksInCircle.
 func (s *Store) TasksForCircle(circleID int64) ([]Task, error) {
-	ids := map[int64]bool{}
-	// explicitly pinned
-	if rows, err := s.DB.Query(`SELECT task_id FROM task_circles WHERE circle_id = ?`, circleID); err == nil {
-		for rows.Next() {
-			var tid int64
-			if rows.Scan(&tid) == nil {
-				ids[tid] = true
-			}
-		}
-		rows.Close()
+	return s.TasksInCircle(circleID, true)
+}
+
+// TasksInCircle returns the tasks linked to the circle (task_circles), and,
+// with subs, to any circle under it: a task in ZOD is also a task of BIV.
+// This is the one rule for the Tasks filter, the circle home and Focus.
+// Parents are rolled up here, at read time; they are never stored.
+func (s *Store) TasksInCircle(circleID int64, subs bool) ([]Task, error) {
+	g, err := s.LoadCircleGraph()
+	if err != nil {
+		return nil, err
 	}
-	// derived from linked chats in the circle
-	chats, _ := s.FlattenCircleChats(circleID)
-	for _, c := range chats {
-		if rows, err := s.DB.Query(`SELECT task_id FROM task_messages WHERE chat_jid = ?`, c); err == nil {
-			for rows.Next() {
-				var tid int64
-				if rows.Scan(&tid) == nil {
-					ids[tid] = true
-				}
-			}
-			rows.Close()
-		}
-	}
-	if len(ids) == 0 {
-		return []Task{}, nil
-	}
-	placeholders := make([]string, 0, len(ids))
-	args := make([]interface{}, 0, len(ids))
-	for id := range ids {
+	tree := g.Subtree(circleID, subs)
+	placeholders := make([]string, 0, len(tree))
+	args := make([]interface{}, 0, len(tree))
+	for id := range tree {
 		placeholders = append(placeholders, "?")
 		args = append(args, id)
 	}
-	rows, err := s.DB.Query(`SELECT `+taskColumns()+` FROM tasks WHERE id IN (`+
-		strings.Join(placeholders, ",")+`) ORDER BY updated_at DESC`, args...)
+	rows, err := s.DB.Query(`SELECT `+taskColumns()+` FROM tasks WHERE id IN (
+		SELECT task_id FROM task_circles WHERE circle_id IN (`+strings.Join(placeholders, ",")+`))
+		ORDER BY updated_at DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -425,30 +416,75 @@ func (s *Store) GetTaskMessages(taskID int64) ([]TaskMessageLink, error) {
 
 // --- task <-> circle ---
 
-func (s *Store) taskCircleIDs(taskID int64) []int64 {
+// TaskCircleLink is one task-to-circle link and how it was made.
+type TaskCircleLink struct {
+	CircleID   int64   `json:"circle_id"`
+	Source     string  `json:"source"` // chat | person | ai | manual | legacy
+	Confidence float64 `json:"confidence,omitempty"`
+}
+
+func linkIDs(links []TaskCircleLink) []int64 {
 	var out []int64
-	rows, err := s.DB.Query(`SELECT circle_id FROM task_circles WHERE task_id = ?`, taskID)
+	for _, l := range links {
+		out = append(out, l.CircleID)
+	}
+	return out
+}
+
+// TaskCircleLinks returns a task's circle links.
+func (s *Store) TaskCircleLinks(taskID int64) []TaskCircleLink {
+	var out []TaskCircleLink
+	rows, err := s.DB.Query(`SELECT circle_id, COALESCE(source, 'manual'), COALESCE(confidence, 0)
+		FROM task_circles WHERE task_id = ? ORDER BY circle_id`, taskID)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
+		var l TaskCircleLink
+		if rows.Scan(&l.CircleID, &l.Source, &l.Confidence) == nil {
+			out = append(out, l)
 		}
 	}
 	return out
 }
 
-// AddTaskCircle / RemoveTaskCircle pin or unpin a task to a circle.
+// AddTaskCircle pins a task to a circle by hand (source 'manual'). A
+// manual link is never removed by a recompute.
 func (s *Store) AddTaskCircle(taskID, circleID int64) error {
-	_, err := s.DB.Exec(`INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at) VALUES (?,?,?)`,
+	_, err := s.DB.Exec(`INSERT INTO task_circles (task_id, circle_id, added_at, source, confidence)
+		VALUES (?,?,?,'manual',1)
+		ON CONFLICT(task_id, circle_id) DO UPDATE SET source = 'manual', confidence = 1`,
 		taskID, circleID, time.Now().Unix())
 	return err
 }
 
+// RemoveTaskCircle removes one link, whatever made it.
 func (s *Store) RemoveTaskCircle(taskID, circleID int64) error {
 	_, err := s.DB.Exec(`DELETE FROM task_circles WHERE task_id=? AND circle_id=?`, taskID, circleID)
 	return err
+}
+
+// Execer is *sql.DB or *sql.Tx.
+type Execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// SetTaskCircleLinks replaces a task's computed links with links. Manual
+// links stay as they are, and a computed link never overwrites one.
+func SetTaskCircleLinks(ex Execer, taskID int64, links []TaskCircleLink) error {
+	if _, err := ex.Exec(`DELETE FROM task_circles WHERE task_id = ? AND source != 'manual'`, taskID); err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	for _, l := range links {
+		if l.Source == "" || l.Source == LinkManual {
+			continue
+		}
+		if _, err := ex.Exec(`INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at, source, confidence)
+			VALUES (?,?,?,?,?)`, taskID, l.CircleID, now, l.Source, l.Confidence); err != nil {
+			return err
+		}
+	}
+	return nil
 }

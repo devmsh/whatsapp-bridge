@@ -734,6 +734,7 @@ func (s *Store) scoreMeetingCircles(meetingID int64) ([]int64, error) {
 	}
 
 	score := map[int64]float64{}
+	var model *CircleModel
 
 	for _, chat := range chats {
 		if strings.HasSuffix(chat, "@g.us") {
@@ -759,7 +760,21 @@ func (s *Store) scoreMeetingCircles(meetingID int64) ([]int64, error) {
 			continue
 		}
 		voted[forms[0]] = true
-		circles := s.memberCircles(MemberContact, forms)
+		// A person votes for the circles they are fully in (added by hand,
+		// or in the groups of one circle only). A shared person says
+		// nothing about which circle this meeting is for.
+		if model == nil {
+			if model, err = s.LoadCircleModel(); err != nil {
+				return nil, err
+			}
+		}
+		var circles []int64
+		for _, f := range forms {
+			if p := model.Person(f); p != nil {
+				circles = p.Home
+				break
+			}
+		}
 		for _, id := range circles {
 			score[id] += 1 / float64(len(circles))
 		}

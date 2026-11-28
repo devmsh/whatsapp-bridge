@@ -77,12 +77,22 @@ func (s *Store) MergeCircle(sourceID, targetID int64, dryRun bool) (*MergeResult
 	}{
 		// Members and sub-circles. The loop check means no sub-circle of the
 		// source can reach the target, so moving them never makes a loop.
-		{`INSERT OR IGNORE INTO circle_members (circle_id, member_type, member_ref, added_at)
-			SELECT ?, member_type, member_ref, ? FROM circle_members
+		{`INSERT OR IGNORE INTO circle_members (circle_id, member_type, member_ref, added_at, source)
+			SELECT ?, member_type, member_ref, ?, source FROM circle_members
 			WHERE circle_id = ? AND NOT (member_type = ? AND member_ref = ?)`,
 			[]any{targetID, now, sourceID, MemberCircle, dstRef}},
-		{`INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at)
-			SELECT task_id, ?, added_at FROM task_circles WHERE circle_id = ?`, []any{targetID, sourceID}},
+		// A contact added by hand stays 'manual' in the target, also when
+		// the target had it as an automatic one.
+		{`UPDATE circle_members SET source = 'manual'
+			WHERE circle_id = ? AND member_type = 'contact' AND source != 'manual' AND member_ref IN (
+				SELECT member_ref FROM circle_members WHERE circle_id = ? AND member_type = 'contact' AND source = 'manual')`,
+			[]any{targetID, sourceID}},
+		{`UPDATE task_circles SET source = 'manual'
+			WHERE circle_id = ? AND source != 'manual' AND task_id IN (
+				SELECT task_id FROM task_circles WHERE circle_id = ? AND source = 'manual')`,
+			[]any{targetID, sourceID}},
+		{`INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at, source, confidence)
+			SELECT task_id, ?, added_at, source, confidence FROM task_circles WHERE circle_id = ?`, []any{targetID, sourceID}},
 		{`INSERT OR IGNORE INTO meeting_circles (meeting_id, circle_id, added_at)
 			SELECT meeting_id, ?, added_at FROM meeting_circles WHERE circle_id = ?`, []any{targetID, sourceID}},
 		{`UPDATE circles SET keywords = ?, updated_at = ? WHERE id = ?`,
@@ -267,20 +277,20 @@ type NewMember struct {
 }
 
 // AddMembers adds groups and contacts to a circle in one transaction. A
-// group also brings its people in as contacts (not you), like a manual add.
+// group does NOT bring its people in as contacts any more: which circle a
+// person is in is computed from the groups (see circle_model.go). A contact
+// given here was chosen by hand, so it is 'manual'.
 // It returns how many of the given members were new.
-func (s *Store) AddMembers(circleID int64, members []NewMember, ownPhone string) (int, error) {
+func (s *Store) AddMembers(circleID int64, members []NewMember) (int, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	ownRef := ""
-	if ownPhone != "" {
-		ownRef = ownPhone + "@s.whatsapp.net"
-	}
 	now := time.Now().Unix()
-	insert := `INSERT OR IGNORE INTO circle_members (circle_id, member_type, member_ref, added_at) VALUES (?,?,?,?)`
+	insert := `INSERT INTO circle_members (circle_id, member_type, member_ref, added_at, source) VALUES (?,?,?,?,'manual')
+		ON CONFLICT(circle_id, member_type, member_ref) DO NOTHING`
+	promote := `UPDATE circle_members SET source = 'manual' WHERE circle_id = ? AND member_type = ? AND member_ref = ?`
 	added := 0
 	for _, m := range members {
 		if m.Ref == "" || (m.Type != MemberGroup && m.Type != MemberContact) {
@@ -292,33 +302,8 @@ func (s *Store) AddMembers(circleID int64, members []NewMember, ownPhone string)
 		}
 		if n, _ := r.RowsAffected(); n > 0 {
 			added++
-		}
-		if m.Type != MemberGroup {
-			continue
-		}
-		rows, err := tx.Query(`SELECT jid, phone FROM group_participants WHERE group_jid = ?`, m.Ref)
-		if err != nil {
+		} else if _, err := tx.Exec(promote, circleID, m.Type, m.Ref); err != nil {
 			return 0, err
-		}
-		var refs []string
-		for rows.Next() {
-			var jid, phone string
-			if rows.Scan(&jid, &phone) != nil {
-				continue
-			}
-			ref := jid
-			if phone != "" {
-				ref = phone + "@s.whatsapp.net"
-			}
-			if ref != "" && ref != ownRef {
-				refs = append(refs, ref)
-			}
-		}
-		rows.Close()
-		for _, ref := range refs {
-			if _, err := tx.Exec(insert, circleID, MemberContact, ref, now); err != nil {
-				return 0, err
-			}
 		}
 	}
 	return added, tx.Commit()

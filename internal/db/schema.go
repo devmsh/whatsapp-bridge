@@ -288,6 +288,9 @@ CREATE TABLE IF NOT EXISTS circle_members (
     member_type TEXT    NOT NULL,            -- 'group' | 'contact' | 'circle'
     member_ref  TEXT    NOT NULL,            -- JID for group/contact; circle id for circle
     added_at    INTEGER NOT NULL DEFAULT 0,
+    -- contacts only: 'manual' (added by hand) | 'auto' (came with a group,
+    -- old rule; the cleanup tool removes these)
+    source      TEXT    NOT NULL DEFAULT 'manual',
     PRIMARY KEY (circle_id, member_type, member_ref),
     FOREIGN KEY (circle_id) REFERENCES circles(id) ON DELETE CASCADE
 );
@@ -365,11 +368,15 @@ CREATE TABLE IF NOT EXISTS task_suggestions (
 );
 CREATE INDEX IF NOT EXISTS idx_task_suggestions_status ON task_suggestions(kind, status);
 
--- task_circles pins a task to circles.
+-- task_circles pins a task to circles. source says how the link was made:
+-- chat | person | ai | manual | legacy (old rule). Parents are rolled up at
+-- read time, never stored.
 CREATE TABLE IF NOT EXISTS task_circles (
-    task_id   INTEGER NOT NULL,
-    circle_id INTEGER NOT NULL,
-    added_at  INTEGER NOT NULL DEFAULT 0,
+    task_id    INTEGER NOT NULL,
+    circle_id  INTEGER NOT NULL,
+    added_at   INTEGER NOT NULL DEFAULT 0,
+    source     TEXT    NOT NULL DEFAULT 'manual',
+    confidence REAL    NOT NULL DEFAULT 0,
     PRIMARY KEY (task_id, circle_id),
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
     FOREIGN KEY (circle_id) REFERENCES circles(id) ON DELETE CASCADE

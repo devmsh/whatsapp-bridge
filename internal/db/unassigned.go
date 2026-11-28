@@ -72,6 +72,27 @@ func (s *Store) UnassignedGroups() ([]UnassignedChat, error) {
 // ownPhone is your own number, so the self-chat — your notes inbox — is not
 // offered as a person to file. Pass "" if it is unknown.
 func (s *Store) UnassignedPeople(ownPhone string) ([]UnassignedChat, error) {
+	rows, err := s.unassignedPeopleRows(ownPhone)
+	if err != nil {
+		return rows, err
+	}
+	// A person in the groups of a circle is not unsorted: their DM is fully
+	// in that circle, or shared between circles (computed, never stored).
+	m, err := s.LoadCircleModel()
+	if err != nil {
+		return rows, err
+	}
+	out := rows[:0]
+	for _, r := range rows {
+		if p := m.Person(r.JID); p != nil && (len(p.Home) > 0 || len(p.Computed) > 0) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *Store) unassignedPeopleRows(ownPhone string) ([]UnassignedChat, error) {
 	return s.queryUnassigned(`
 		SELECT 'contact' AS kind,
 		       c.jid,
@@ -96,7 +117,7 @@ func (s *Store) UnassignedPeople(ownPhone string) ([]UnassignedChat, error) {
 		  AND (?1 = '' OR c.jid NOT LIKE ?2)
 		  AND NOT EXISTS (
 		        SELECT 1 FROM circle_members cm
-		        WHERE cm.member_type = 'contact'
+		        WHERE cm.member_type = 'contact' AND cm.source = 'manual'
 		          AND cm.member_ref IN (c.jid, COALESCE(ct.jid, ''), COALESCE(ct.lid, ''))
 		      )
 		GROUP BY c.jid`+unassignedOrder,

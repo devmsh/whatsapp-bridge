@@ -5,11 +5,12 @@ import (
 	"strconv"
 	"strings"
 
+	"whatsapp-bridge-v2/internal/circlecls"
 	"whatsapp-bridge-v2/internal/db"
 )
 
 // handleTasks: GET list (filters), POST create.
-// GET /api/v2/tasks?status=&assignee=&kind=&chat=&circle=&review=
+// GET /api/v2/tasks?status=&assignee=&kind=&chat=&circle=&subs=&review=
 //
 // chat keeps tasks made in the chat or with a linked message in it (both DM
 // forms). kind is on_me | asked_by_me | team_client.
@@ -26,8 +27,10 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		var err error
 		switch {
 		case q.Get("circle") != "":
+			// One rule with the circle home: the task's circle links, and
+			// with subs (on unless subs=0) the links to its sub-circles.
 			if id, e := strconv.ParseInt(q.Get("circle"), 10, 64); e == nil {
-				tasks, err = s.store.TasksForCircle(id)
+				tasks, err = s.store.TasksInCircle(id, q.Get("subs") != "0")
 			}
 			// The circle list has no SQL filters: apply kind here.
 			if k := q.Get("kind"); k != "" && err == nil {
@@ -111,7 +114,11 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if req.CircleID != 0 {
-			s.store.AddTaskCircle(t.ID, req.CircleID)
+			s.store.AddTaskCircle(t.ID, req.CircleID) // a manual pin
+		} else if t.OriginChatJID != "" {
+			// The sure circle rules only (group chat, fully-in DM); a
+			// manual task never waits for a model call.
+			circlecls.Tag(r.Context(), s.store, nil, t.ID)
 		}
 		full, _ := s.store.GetTask(t.ID)
 		jsonCreated(w, full)
@@ -427,7 +434,8 @@ func (s *Server) handleTaskMessages(w http.ResponseWriter, r *http.Request, id i
 	}
 }
 
-// handleTaskCircles: POST add, DELETE remove. body: {"circle_id"}
+// handleTaskCircles: POST pins a task to a circle by hand (source 'manual',
+// never removed by a recompute), DELETE removes a link. body: {"circle_id"}
 func (s *Server) handleTaskCircles(w http.ResponseWriter, r *http.Request, id int64) {
 	var req struct {
 		CircleID int64 `json:"circle_id"`

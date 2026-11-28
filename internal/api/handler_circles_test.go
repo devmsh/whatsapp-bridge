@@ -8,8 +8,8 @@ import (
 )
 
 // TestRecApplyToExistingCircle — "Add to circle…" puts a new-circle
-// suggestion's members into an existing circle, brings the group's people
-// in, and hides the suggestion.
+// suggestion's members into an existing circle, does NOT bring the group's
+// people in as contacts (new rule), and hides the suggestion.
 func TestRecApplyToExistingCircle(t *testing.T) {
 	s, st := tasksServer(t)
 	mofa, _ := st.CreateCircle("MoFA", "#fff", "")
@@ -38,10 +38,13 @@ func TestRecApplyToExistingCircle(t *testing.T) {
 	for _, m := range ms {
 		got[m.MemberType+":"+m.MemberRef] = true
 	}
-	for _, w := range []string{"group:sarde@g.us", "contact:9@s.whatsapp.net", "contact:5@s.whatsapp.net"} {
+	for _, w := range []string{"group:sarde@g.us", "contact:9@s.whatsapp.net"} {
 		if !got[w] {
 			t.Fatalf("missing %s in %v", w, got)
 		}
+	}
+	if got["contact:5@s.whatsapp.net"] {
+		t.Fatal("a group's people must not be added as contacts any more")
 	}
 	if !s.loadDismissedRecs()["new:sarde"] {
 		t.Fatal("the suggestion must be hidden after apply")

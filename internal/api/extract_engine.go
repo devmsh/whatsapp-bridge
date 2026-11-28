@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"whatsapp-bridge-v2/internal/circlecls"
 	"whatsapp-bridge-v2/internal/db"
 	"whatsapp-bridge-v2/internal/extract"
 	"whatsapp-bridge-v2/internal/extract/adapters"
@@ -175,6 +176,19 @@ func (s *Server) extractorFor(engine, model string) (extract.Extractor, error) {
 	}
 }
 
+// circleClassifier is the AI that files a new task into a circle when the
+// sure rules say nothing (Claude haiku, through the sidecar). Tests that
+// set testExtractor get none, so no test ever spawns a model.
+func (s *Server) circleClassifier() circlecls.Classifier {
+	if s.testExtractor != nil {
+		return nil
+	}
+	runner := func(ctx context.Context, stdin, script string, args ...string) (string, error) {
+		return s.runAgentTracked(ctx, 2*time.Minute, stdin, nil, script, args...)
+	}
+	return circlecls.NewClaude(runner, "")
+}
+
 // extractLocation is the timezone dates are resolved in. Every "الخميس" in
 // these chats means a Thursday here, not in UTC.
 func extractLocation() *time.Location {
@@ -196,7 +210,7 @@ func (s *Server) runExtraction(ctx context.Context, run *Run, chatJID string, si
 	}
 
 	res, err := extract.Run(ctx,
-		extract.Deps{Store: s.store, Extractor: ex, Loc: extractLocation()},
+		extract.Deps{Store: s.store, Extractor: ex, Loc: extractLocation(), Circles: s.circleClassifier()},
 		extract.RunSpec{ChatJID: chatJID, Since: since, RunID: run.ID},
 		func(msg string) { run.AddEvent(RunEvent{Kind: "info", Text: msg}) })
 	if err != nil {
@@ -224,7 +238,7 @@ func (s *Server) runCircleExtraction(ctx context.Context, run *Run, circleID int
 		return
 	}
 
-	deps := extract.Deps{Store: s.store, Extractor: ex, Loc: extractLocation()}
+	deps := extract.Deps{Store: s.store, Extractor: ex, Loc: extractLocation(), Circles: s.circleClassifier()}
 	total := extract.Result{Rejections: map[extract.RejectReason]int{}}
 	for _, jid := range jids {
 		if ctx.Err() != nil {

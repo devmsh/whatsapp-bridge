@@ -205,6 +205,17 @@ func (e *Engine) Uncovered(ownPhone string) ([]UncoveredChat, error) {
 			}
 		}
 	}
+	// A person in the groups of a circle is covered: their DM is computed
+	// into that circle (fully in) or shared between circles.
+	if m, err := e.s.LoadCircleModel(); err == nil {
+		for _, p := range m.People() {
+			if len(p.Home) > 0 || len(p.Computed) > 0 {
+				for _, f := range p.Forms {
+					coveredPeople[f] = true
+				}
+			}
+		}
+	}
 	sc := newScorer(profiles, order, e.circleParents())
 
 	names := e.chatNames()

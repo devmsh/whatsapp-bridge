@@ -1,10 +1,12 @@
 package extract
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
 
+	"whatsapp-bridge-v2/internal/circlecls"
 	"whatsapp-bridge-v2/internal/db"
 )
 
@@ -50,10 +52,10 @@ type KeptTheme struct {
 // PersistTheme writes one new theme as ONE task, and links every item's
 // message to it.
 //
-// Circles are inherited, never chosen: a task takes the circles of the chat it
-// came from and of the person who has to do it. The same rule meetings use —
-// you already filed the group, so the work in it is filed too.
-func PersistTheme(store *db.Store, meta RunMeta, th KeptTheme) (*db.Task, error) {
+// Circles follow the circle rule (internal/circlecls): the circle of the
+// group chat, or of the DM person when they are fully in one circle. Else
+// cls (when not nil) is asked, and only a sure answer sets a circle.
+func PersistTheme(ctx context.Context, store *db.Store, cls circlecls.Classifier, meta RunMeta, th KeptTheme) (*db.Task, error) {
 	first := th.Items[0]
 	t := &db.Task{
 		Title:           th.Title,
@@ -79,9 +81,8 @@ func PersistTheme(store *db.Store, meta RunMeta, th KeptTheme) (*db.Task, error)
 		return nil, err
 	}
 	linkItems(store, meta, created.ID, th)
-	for _, id := range inheritedCircles(store, meta.ChatJID, th.OwnerJID) {
-		_ = store.AddTaskCircle(created.ID, id)
-	}
+	// A circle is a label: failing to set it must not lose the task.
+	_, _ = circlecls.Tag(ctx, store, cls, created.ID)
 	return created, nil
 }
 
@@ -208,31 +209,6 @@ func priority(hint string) string {
 	default:
 		return "normal"
 	}
-}
-
-// inheritedCircles returns the circles of the chat and of the assignee.
-func inheritedCircles(store *db.Store, chatJID, ownerJID string) []int64 {
-	rows, err := store.DB.Query(`
-		SELECT DISTINCT cm.circle_id
-		FROM circle_members cm
-		WHERE (cm.member_type = 'group' AND cm.member_ref = ?1)
-		   OR (cm.member_type = 'contact' AND cm.member_ref IN (
-		         ?1, ?2,
-		         COALESCE((SELECT c.jid FROM contacts c WHERE c.jid = ?2 OR c.lid = ?2), ''),
-		         COALESCE((SELECT c.lid FROM contacts c WHERE c.jid = ?2 OR c.lid = ?2), '')))`,
-		chatJID, ownerJID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			out = append(out, id)
-		}
-	}
-	return out
 }
 
 // RecordCall stores what one model call did. Cost and quality are invisible
