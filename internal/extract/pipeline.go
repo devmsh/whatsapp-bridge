@@ -239,6 +239,9 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				res.MaybeDone++
 				continue
 			}
+			if dismissedProof(d.Store, chunk, c, open, spec.ChatJID) {
+				continue
+			}
 			kept++
 			res.Completions++
 			if !d.DryRun {
@@ -260,6 +263,9 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		// Completions code can settle on its own: a reply to a task's origin
 		// saying "تم" needs no model and admits no doubt.
 		for _, c := range DoneReplies(chunk.Lines, open) {
+			if dismissedProof(d.Store, chunk, c, open, spec.ChatJID) {
+				continue
+			}
 			if !d.DryRun {
 				completeTask(d.Store, c, spec.ChatJID)
 			}
@@ -1003,10 +1009,23 @@ func suggestMaybeDone(store *db.Store, c ProposedCompletion, chatJID string) boo
 	return ok
 }
 
+// dismissedProof says the user already said "No" to this message for this
+// task: the message the model named, or the file a mark would point at. Such
+// a message never closes the task, at any confidence.
+func dismissedProof(store *db.Store, c Chunk, p ProposedCompletion, open []OpenTask, chatJID string) bool {
+	if store.WasDismissed(p.TaskID, chatJID, trimHash(p.EvidenceID)) {
+		return true
+	}
+	f := pointAtFile(c, p, open)
+	return store.WasDismissed(p.TaskID, chatJID, trimHash(f.EvidenceID))
+}
+
 func completeTask(store *db.Store, c ProposedCompletion, chatJID string) {
 	// The 'completion' role is what marks the task done, including when the
 	// news arrives in a different chat from the one that created it.
-	_ = store.LinkTaskMessage(c.TaskID, chatJID, trimHash(c.EvidenceID), "completion")
+	if store.LinkTaskMessage(c.TaskID, chatJID, trimHash(c.EvidenceID), "completion") == nil {
+		store.SupersedeMaybeDone(c.TaskID)
+	}
 }
 
 func watermark(store *db.Store, chatJID string) int64 {

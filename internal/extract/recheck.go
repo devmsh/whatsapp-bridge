@@ -165,6 +165,9 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 			if !afterStart(chunk, c, starts) {
 				continue
 			}
+			if dismissedProof(d.Store, chunk, c, still, chatJID) {
+				continue
+			}
 			closed[c.TaskID] = true
 			res.Completions = append(res.Completions, c)
 			if !d.DryRun {
@@ -203,6 +206,9 @@ func RecheckCompletions(ctx context.Context, d Deps, chatJID string, maxChunks i
 				if !d.DryRun {
 					suggestMaybeDone(d.Store, c, chatJID)
 				}
+				continue
+			}
+			if dismissedProof(d.Store, chunk, c, still, chatJID) {
 				continue
 			}
 			closed[c.TaskID] = true

@@ -19,6 +19,9 @@ const (
 	SuggestPending   = "pending"
 	SuggestConfirmed = "confirmed"
 	SuggestDismissed = "dismissed"
+	// SuggestSuperseded: the task was closed another way while the mark
+	// waited, so a reopened task does not show an old mark.
+	SuggestSuperseded = "superseded"
 )
 
 // MaybeDone is the proof shown on an open task.
@@ -140,21 +143,52 @@ func (s *Store) attachMaybeDone(ts []Task) {
 
 // ConfirmMaybeDone closes the task with the suggested message as its
 // completion. The task's other pending suggestions are dismissed. It fails
-// when the task has no pending suggestion.
+// when the task has no pending suggestion. All writes are one transaction.
 func (s *Store) ConfirmMaybeDone(taskID int64) error {
 	md := s.MaybeDoneFor([]int64{taskID})[taskID]
 	if md == nil {
 		return fmt.Errorf("no maybe-done on task %d", taskID)
 	}
-	if err := s.LinkTaskMessage(taskID, md.ChatJID, md.MessageID, RoleCompletion); err != nil {
+	tx, err := s.DB.Begin()
+	if err != nil {
 		return err
 	}
-	s.DB.Exec(`UPDATE task_suggestions SET status = ? WHERE task_id = ? AND kind = ? AND status = ?`,
-		SuggestDismissed, taskID, SuggestMaybeDone, SuggestPending)
-	_, err := s.DB.Exec(`UPDATE task_suggestions SET status = ?
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO task_messages (task_id, chat_jid, message_id, role, added_at)
+		VALUES (?,?,?,?,?)`, taskID, md.ChatJID, md.MessageID, RoleCompletion, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE tasks SET status=?, completed_at=CASE WHEN completed_at=0 THEN ? ELSE completed_at END,
+		updated_at=? WHERE id=?`, TaskDone, now, now, taskID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE task_suggestions SET status = ? WHERE task_id = ? AND kind = ? AND status = ?`,
+		SuggestDismissed, taskID, SuggestMaybeDone, SuggestPending); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE task_suggestions SET status = ?
 		WHERE task_id = ? AND chat_jid = ? AND message_id = ? AND kind = ?`,
-		SuggestConfirmed, taskID, md.ChatJID, md.MessageID, SuggestMaybeDone)
-	return err
+		SuggestConfirmed, taskID, md.ChatJID, md.MessageID, SuggestMaybeDone); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// WasDismissed says the user said "No" to this task and message.
+func (s *Store) WasDismissed(taskID int64, chatJID, messageID string) bool {
+	var n int
+	s.DB.QueryRow(`SELECT COUNT(*) FROM task_suggestions
+		WHERE task_id = ? AND chat_jid = ? AND message_id = ? AND kind = ? AND status = ?`,
+		taskID, chatJID, messageID, SuggestMaybeDone, SuggestDismissed).Scan(&n)
+	return n > 0
+}
+
+// SupersedeMaybeDone retires a task's pending marks when it is closed
+// another way.
+func (s *Store) SupersedeMaybeDone(taskID int64) {
+	s.DB.Exec(`UPDATE task_suggestions SET status = ? WHERE task_id = ? AND kind = ? AND status = ?`,
+		SuggestSuperseded, taskID, SuggestMaybeDone, SuggestPending)
 }
 
 // DismissMaybeDone says "no, not done": every pending suggestion of the task

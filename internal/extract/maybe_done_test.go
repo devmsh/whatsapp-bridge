@@ -191,3 +191,43 @@ func TestMaybeDonePointsAtTheFile(t *testing.T) {
 		t.Errorf("the words must stay the model's: %q", got.MaybeDone.Evidence)
 	}
 }
+
+// TestDismissedNeverClosesLater: after No, the same proof at 0.9 does not
+// close the task, in a recheck or a run.
+func TestDismissedNeverClosesLater(t *testing.T) {
+	st := newStore(t)
+	seedAli(t, st)
+	seedScopeDM(t, st, aliDM)
+	tk := openScopeTask(t, st)
+	recheck(t, st, &fakeModel{complete: screenshotAt(0.6)}, false)
+	if err := st.DismissMaybeDone(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if res := recheck(t, st, &fakeModel{complete: screenshotAt(0.9)}, false); len(res.Completions) != 0 {
+		t.Errorf("a dismissed message closed the task in a recheck: %+v", res.Completions)
+	}
+	run(t, st, &fakeModel{complete: screenshotAt(0.9)}, aliDM, time.Now().Unix()-5*86400, false)
+	if got, _ := st.GetTask(tk.ID); got.Status == db.TaskDone {
+		t.Error("a dismissed message closed the task in a run")
+	}
+}
+
+// TestCloseRetiresOldMark: a task closed at 0.8+ after a mark, then
+// reopened, shows no old mark.
+func TestCloseRetiresOldMark(t *testing.T) {
+	st := newStore(t)
+	seedAli(t, st)
+	seedScopeDM(t, st, aliDM)
+	tk := openScopeTask(t, st)
+	st.AddMaybeDone(tk.ID, aliDM, "SAY", 0.6, "بس قعدت اخلص عقدك")
+	recheck(t, st, &fakeModel{complete: screenshotAt(0.9)}, false)
+	got, _ := st.GetTask(tk.ID)
+	if got.Status != db.TaskDone {
+		t.Fatalf("status %q, want done", got.Status)
+	}
+	got.Status = db.TaskOpen
+	st.UpdateTask(got)
+	if again, _ := st.GetTask(tk.ID); again.MaybeDone != nil {
+		t.Errorf("a reopened task shows an old mark: %+v", again.MaybeDone)
+	}
+}
