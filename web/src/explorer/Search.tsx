@@ -11,8 +11,13 @@ import { HiddenLockModal } from './HiddenLock'
 // pattern for revealing locked chats.
 export function SearchBar({
   onPick,
+  outside,
 }: {
   onPick: (h: SearchHit) => void
+  /** Focus is on: returns the Focus circle's name for a result outside it
+      (it gets a small "Not in X" mark), or null for a result inside it.
+      Search still finds everything. */
+  outside?: (h: SearchHit) => string | null
 }) {
   const [q, setQ] = useState('')
   const [pinForUnlock, setPinForUnlock] = useState<string | null>(null)
@@ -74,6 +79,9 @@ export function SearchBar({
             setQ('')
             setOpen(false)
           } else if (e.key === 'Escape') {
+            // Mark the key as used: this Escape clears the search. It must
+            // not also turn Focus off (Explorer skips a used Escape).
+            if (q || open) e.preventDefault()
             setQ('')
             setOpen(false)
           }
@@ -111,7 +119,9 @@ export function SearchBar({
                     <div className="bg-neutral-900/60 px-3 py-1 text-[10px] uppercase tracking-wide text-neutral-500">
                       {LABEL[kind]} · {items.length}
                     </div>
-                    {items.map((h, i) => (
+                    {items.map((h, i) => {
+                      const out = outside ? outside(h) : null
+                      return (
                       <button
                         key={kind + i + h.id}
                         onClick={() => handlePick(h)}
@@ -127,6 +137,11 @@ export function SearchBar({
                           >
                             {h.title}
                           </span>
+                          {out && (
+                            <span className="mt-0.5 inline-block rounded bg-neutral-800 px-1 text-[10px] text-neutral-400">
+                              Not in <bdi>{out}</bdi>
+                            </span>
+                          )}
                           {(h.subtitle || h.snippet) && (
                             <span
                               dir="auto"
@@ -137,7 +152,8 @@ export function SearchBar({
                           )}
                         </span>
                       </button>
-                    ))}
+                      )
+                    })}
                   </div>
                 )
               })}

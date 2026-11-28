@@ -200,18 +200,27 @@ export function ChatCircleChip({ info, circles }: { info: ChatCirclesInfo | null
 // useCircleChatMap loads the circles of every chat for the chat list (dots
 // and the circle filter). It polls slowly with usePoll (visibility-gated) and
 // reloads when `version` changes (after a circle edit).
-export function useCircleChatMap(version: unknown) {
+//
+// `loaded` is false until the first good answer. Focus must wait for it: with
+// no map yet, every chat looks outside the circle. After a failed load it
+// tries again soon (15 s), not after the slow 5 minutes.
+export function useCircleChatMap(version: unknown): { map: Record<string, ChatCirclesInfo>; loaded: boolean } {
   const [map, setMap] = useState<Record<string, ChatCirclesInfo>>({})
+  const [loaded, setLoaded] = useState(false)
+  const [failed, setFailed] = useState(false)
   usePoll(
     async () => {
       try {
         setMap(await api.circleChatMap())
+        setLoaded(true)
+        setFailed(false)
       } catch {
-        /* keep the last map */
+        /* keep the last map, try again soon */
+        setFailed(true)
       }
     },
-    300_000,
+    failed ? 15_000 : 300_000,
     [version],
   )
-  return map
+  return { map, loaded }
 }

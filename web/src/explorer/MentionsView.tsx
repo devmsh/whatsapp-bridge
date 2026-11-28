@@ -17,12 +17,16 @@ export function MentionsView({
   nameMap,
   mentionIndex,
   selfDigits,
+  focus,
   onOpenChat,
   onNavigate,
 }: {
   nameMap: Map<string, string>
   mentionIndex: Map<string, MentionEntry>
   selfDigits?: Set<string>
+  /** Focus is on: show only the mentions from the Focus circle's chats. */
+  /** ready is false until the chat map has loaded (we cannot filter yet). */
+  focus?: { name: string; ready: boolean; inScope: (chatJID: string) => boolean } | null
   /** A mention chip inside a context/mention bubble was clicked — open that
    *  DM, same as everywhere else in the app. */
   onOpenChat: (jid: string) => void
@@ -55,9 +59,11 @@ export function MentionsView({
   if (error && !mentions) {
     return <p className="p-5 text-sm text-red-300">{error}</p>
   }
-  if (!mentions) {
+  if (!mentions || (focus && !focus.ready)) {
     return <p className="p-5 text-sm text-neutral-600">Loading…</p>
   }
+  const shown = focus ? mentions.filter((m) => focus.inScope(m.chat_jid)) : mentions
+  const hiddenByFocus = mentions.length - shown.length
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-neutral-950">
@@ -66,14 +72,22 @@ export function MentionsView({
         <p className="mt-0.5 text-xs text-neutral-500">
           Every message where you were @-mentioned, newest first.
         </p>
+        {focus && (
+          <p className="mt-1 text-xs text-emerald-700 [[data-theme=dark]_&]:text-emerald-400">
+            Showing <bdi className="font-semibold">{focus.name}</bdi> only
+            {hiddenByFocus > 0 && ` · ${hiddenByFocus} more outside it`}
+          </p>
+        )}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
-        {mentions.length === 0 ? (
-          <p className="text-sm text-neutral-600">No mentions right now.</p>
+        {shown.length === 0 ? (
+          <p className="text-sm text-neutral-600">
+            {focus ? <>No mentions in <bdi>{focus.name}</bdi> right now.</> : 'No mentions right now.'}
+          </p>
         ) : (
           <div className="mx-auto max-w-2xl space-y-4">
-            {mentions.map((m) => (
+            {shown.map((m) => (
               <MentionCard
                 key={m.chat_jid + ':' + m.id}
                 mention={m}
