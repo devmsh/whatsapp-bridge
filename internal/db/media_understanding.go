@@ -2,13 +2,13 @@ package db
 
 import (
 	"database/sql"
-	"strings"
 	"time"
 )
 
 const (
 	MUTranscript  = "transcript"
 	MUDescription = "description"
+	MUDocText     = "doc_text" // text read from a file with an unclear name
 
 	MUPending = "pending"
 	MUOK      = "ok"
@@ -185,35 +185,72 @@ type PendingMediaMessage struct {
 	ChatJID   string
 	MessageID string
 	MediaPath string
-	MediaType string // 'audio' | 'image'
+	MediaType string // 'audio' | 'image' | 'document'
+	FileName  string // documents only
+	Mime      string
+}
+
+// MediaErrorRetryAfter is how long a failed row waits before the worker tries
+// it again. Without a wait, one file that always fails is picked again in the
+// same drain loop forever.
+const MediaErrorRetryAfter = 6 * time.Hour
+
+// PendingMediaQuery says which messages the worker may pick.
+type PendingMediaQuery struct {
+	Kind    string   // 'audio', 'image' or 'document'
+	Since   int64    // only messages at or after this unix time; 0 = all
+	Exclude []string // chats the AI must leave alone (hidden, archived, deleted)
+	Limit   int
 }
 
 // PendingMedia returns up to limit messages whose media has no analysis row yet
 // (or where the row is still 'pending'). kind: 'audio' or 'image'.
 // Audio includes both `audio` and WhatsApp's `voice_note` media type.
 func (s *Store) PendingMedia(kind string, limit int) []PendingMediaMessage {
+	return s.PendingMediaFor(PendingMediaQuery{Kind: kind, Limit: limit})
+}
+
+// PendingMediaFor is PendingMedia with a time window and excluded chats.
+// Newest first, so a backfill reads the most useful media first.
+func (s *Store) PendingMediaFor(q PendingMediaQuery) []PendingMediaMessage {
+	limit := q.Limit
 	if limit <= 0 {
 		limit = 50
 	}
 	muKind := MUTranscript
 	mediaTypes := []string{"audio", "voice_note"}
-	if kind == "image" {
+	switch q.Kind {
+	case "image":
 		muKind = MUDescription
 		mediaTypes = []string{"image"}
+	case "document":
+		muKind = MUDocText
+		mediaTypes = []string{"document"}
 	}
 	args := []any{muKind}
-	placeholders := make([]string, len(mediaTypes))
-	for i, t := range mediaTypes {
-		placeholders[i] = "?"
+	for _, t := range mediaTypes {
 		args = append(args, t)
 	}
+	args = append(args, time.Now().Add(-MediaErrorRetryAfter).Unix(), q.Since)
+	notIn := ""
+	if len(q.Exclude) > 0 {
+		notIn = `AND m.chat_jid NOT IN (` + SQLPlaceholders(len(q.Exclude)) + `)`
+		for _, j := range q.Exclude {
+			args = append(args, j)
+		}
+	}
 	args = append(args, limit)
-	rows, err := s.DB.Query(`SELECT m.chat_jid, m.id, m.media_path
+	rows, err := s.DB.Query(`SELECT m.chat_jid, m.id, m.media_path,
+		COALESCE(m.media_filename, ''), COALESCE(m.media_mime, '')
 		FROM messages m
 		LEFT JOIN media_understanding mu
 		  ON mu.chat_jid = m.chat_jid AND mu.message_id = m.id AND mu.kind = ?
-		WHERE m.media_type IN (`+strings.Join(placeholders, ",")+`) AND m.media_path != ''
-		  AND (mu.status IS NULL OR mu.status = 'pending' OR mu.status = 'error')
+		WHERE m.media_type IN (`+SQLPlaceholders(len(mediaTypes))+`) AND m.media_path != ''
+		  AND (mu.status IS NULL OR mu.status = 'pending'
+		       OR (mu.status = 'error' AND mu.generated_at < ?))
+		  AND m.timestamp >= ?
+		  AND COALESCE(m.is_deleted, 0) = 0
+		  `+notIn+`
 		ORDER BY m.timestamp DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil
@@ -222,8 +259,8 @@ func (s *Store) PendingMedia(kind string, limit int) []PendingMediaMessage {
 	var out []PendingMediaMessage
 	for rows.Next() {
 		var p PendingMediaMessage
-		if rows.Scan(&p.ChatJID, &p.MessageID, &p.MediaPath) == nil {
-			p.MediaType = kind
+		if rows.Scan(&p.ChatJID, &p.MessageID, &p.MediaPath, &p.FileName, &p.Mime) == nil {
+			p.MediaType = q.Kind
 			out = append(out, p)
 		}
 	}
