@@ -158,12 +158,13 @@ func TestCountTasks(t *testing.T) {
 	mk(KindOnMe, TaskDone, ReviewAccepted, 0, kTeam)
 	mk(KindOnMe, TaskOpen, ReviewRejected, now-3600, kTeam)
 	mk(KindOnMe, TaskCancelled, ReviewAccepted, 0, kTeam)
+	mk("", TaskOpen, ReviewPending, 0, kTeam) // no kind: counts as on_me
 
 	c, err := st.CountTasks("", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := TaskCounts{OnMe: 2, AskedByMe: 1, TeamClient: 1, Done: 1, NotATask: 1, Overdue: 1, DueSoon: 1}
+	want := TaskCounts{OnMe: 3, AskedByMe: 1, TeamClient: 1, Done: 1, NotATask: 1, Overdue: 1, DueSoon: 1}
 	if c != want {
 		t.Errorf("counts %+v, want %+v", c, want)
 	}

@@ -232,11 +232,13 @@ type TaskCounts struct {
 // CountTasks counts tasks for the sidebar. Open means status is not done or
 // cancelled and the task is not rejected. due_soon is the next 3 days. chat
 // limits it to one chat (origin or a linked message, both DM forms). keep, when
-// not nil, says whether a task from this origin chat may be counted (private
-// mode).
-func (s *Store) CountTasks(chat string, keep func(originChat string) bool) (TaskCounts, error) {
+// not nil, says whether a task may be counted (private mode).
+//
+// An open task with no kind counts as on_me: that is the default of a manual
+// task, and it keeps the three kinds adding up to all open tasks.
+func (s *Store) CountTasks(chat string, keep func(id int64, originChat string) bool) (TaskCounts, error) {
 	var c TaskCounts
-	q := `SELECT status, review_status, COALESCE(kind,''), due_at, origin_chat_jid FROM tasks`
+	q := `SELECT id, status, review_status, COALESCE(kind,''), due_at, origin_chat_jid FROM tasks`
 	var args []interface{}
 	if chat != "" {
 		cond, a := s.chatCond(chat)
@@ -251,12 +253,12 @@ func (s *Store) CountTasks(chat string, keep func(originChat string) bool) (Task
 	now := time.Now().Unix()
 	soon := now + 3*24*3600
 	for rows.Next() {
+		var id, due int64
 		var status, review, kind, origin string
-		var due int64
-		if rows.Scan(&status, &review, &kind, &due, &origin) != nil {
+		if rows.Scan(&id, &status, &review, &kind, &due, &origin) != nil {
 			continue
 		}
-		if keep != nil && !keep(origin) {
+		if keep != nil && !keep(id, origin) {
 			continue
 		}
 		if review == ReviewRejected {
@@ -271,7 +273,7 @@ func (s *Store) CountTasks(chat string, keep func(originChat string) bool) (Task
 			continue
 		}
 		switch kind {
-		case KindOnMe:
+		case KindOnMe, "":
 			c.OnMe++
 		case KindAskedByMe:
 			c.AskedByMe++
@@ -285,6 +287,46 @@ func (s *Store) CountTasks(chat string, keep func(originChat string) bool) (Task
 		}
 	}
 	return c, rows.Err()
+}
+
+// HiddenChatForms is every form (phone and LID) of every hidden chat.
+func (s *Store) HiddenChatForms() map[string]bool {
+	out := map[string]bool{}
+	for jid := range s.HiddenChatJIDs() {
+		out[jid] = true
+		for _, f := range s.ChatTwinForms(jid) {
+			out[f] = true
+		}
+	}
+	return out
+}
+
+// TasksTouchingChats returns the ids of tasks made in, or with a linked
+// message in, any of the chats (exact forms; see HiddenChatForms).
+func (s *Store) TasksTouchingChats(chats map[string]bool) map[int64]bool {
+	out := map[int64]bool{}
+	if len(chats) == 0 {
+		return out
+	}
+	args := make([]interface{}, 0, len(chats))
+	for c := range chats {
+		args = append(args, c)
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	rows, err := s.DB.Query(`SELECT id FROM tasks WHERE origin_chat_jid IN (`+ph+`)
+		UNION SELECT task_id FROM task_messages WHERE chat_jid IN (`+ph+`)`,
+		append(args, args...)...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 // chatCond is a WHERE part for "tasks of this chat": made there, or with a

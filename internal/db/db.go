@@ -94,6 +94,7 @@ func NewStore(path string) (*Store, error) {
 		`CREATE INDEX IF NOT EXISTS idx_tasks_review ON tasks(review_status)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_kind ON tasks(kind)`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_origin ON tasks(origin_chat_jid)`,
 		`CREATE INDEX IF NOT EXISTS idx_mu_refined ON media_understanding(kind, refined, status)`,
 	} {
 		sqlDB.Exec(stmt)

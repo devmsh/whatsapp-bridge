@@ -17,6 +17,11 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		q := r.URL.Query()
+		priv := s.taskPrivacy(r)
+		if priv.chatBlocked(q.Get("chat")) {
+			jsonOK(w, []db.Task{})
+			return
+		}
 		var tasks []db.Task
 		var err error
 		switch {
@@ -59,15 +64,9 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 			}
 			tasks = filtered
 		}
-		// Private mode (see handler_chats.go): unlocked shows ONLY tasks
-		// originated in hidden chats, locked shows the normal task list.
-		// (In practice hiding wipes a chat's tasks, so this list is usually
-		// empty when unlocked — kept for symmetry.)
-		hidden := s.store.HiddenChatJIDs()
-		unlocked := s.isUnlocked(r)
 		out := tasks[:0]
 		for _, t := range tasks {
-			if hidden[t.OriginChatJID] == unlocked {
+			if priv.keep(t.ID, t.OriginChatJID) {
 				out = append(out, t)
 			}
 		}
@@ -120,6 +119,51 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// taskPrivacy is the private-mode rule for task lists and counts (see
+// handler_chats.go). Every form of a hidden chat counts as hidden.
+//   - Locked: a hidden chat shows nothing, and a task made in a hidden chat
+//     or with a linked message in one is left out.
+//   - Unlocked: only tasks made in a hidden chat show. (Hiding wipes a chat's
+//     tasks, so this is usually empty; kept for symmetry.)
+type taskPrivacy struct {
+	unlocked bool
+	forms    map[string]bool // every form of every hidden chat
+	touched  map[int64]bool  // tasks that touch a hidden chat
+	twins    func(string) []string
+}
+
+func (s *Server) taskPrivacy(r *http.Request) taskPrivacy {
+	p := taskPrivacy{unlocked: s.isUnlocked(r), forms: s.store.HiddenChatForms(),
+		twins: s.store.ChatTwinForms}
+	if !p.unlocked {
+		p.touched = s.store.TasksTouchingChats(p.forms)
+	}
+	return p
+}
+
+// chatBlocked says a locked request asks for a hidden chat (any form).
+func (p taskPrivacy) chatBlocked(chat string) bool {
+	if p.unlocked || chat == "" {
+		return false
+	}
+	if p.forms[chat] {
+		return true
+	}
+	for _, f := range p.twins(chat) {
+		if p.forms[f] {
+			return true
+		}
+	}
+	return false
+}
+
+func (p taskPrivacy) keep(id int64, origin string) bool {
+	if p.unlocked {
+		return p.forms[origin]
+	}
+	return !p.touched[id]
+}
+
 // handleTaskCounts gives the numbers for the Tasks sidebar.
 // GET /api/v2/tasks/counts[?chat=<jid>]
 func (s *Server) handleTaskCounts(w http.ResponseWriter, r *http.Request) {
@@ -127,12 +171,14 @@ func (s *Server) handleTaskCounts(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
-	// Same private-mode rule as the list: unlocked counts only hidden chats.
-	hidden := s.store.HiddenChatJIDs()
-	unlocked := s.isUnlocked(r)
-	c, err := s.store.CountTasks(r.URL.Query().Get("chat"), func(origin string) bool {
-		return hidden[origin] == unlocked
-	})
+	// Same private-mode rule as the list.
+	priv := s.taskPrivacy(r)
+	chat := r.URL.Query().Get("chat")
+	if priv.chatBlocked(chat) {
+		jsonOK(w, db.TaskCounts{})
+		return
+	}
+	c, err := s.store.CountTasks(chat, priv.keep)
 	if err != nil {
 		jsonError(w, 500, err.Error())
 		return

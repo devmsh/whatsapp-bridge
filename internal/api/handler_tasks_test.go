@@ -140,3 +140,52 @@ func idStr(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+// TestHiddenChatsNeverLeak — when locked, a hidden chat (any DM form) gives
+// no tasks and zero counts, and a task linked to a hidden chat is left out
+// of other lists and counts.
+func TestHiddenChatsNeverLeak(t *testing.T) {
+	s, st := tasksServer(t)
+	group := "120363000000000002@g.us"
+	inDM, _ := st.CreateTask(&db.Task{Title: "dm", Kind: db.KindOnMe, OriginChatJID: tSami, OriginMessageID: "m1"})
+	linked, _ := st.CreateTask(&db.Task{Title: "linked", Kind: db.KindOnMe, OriginChatJID: group, OriginMessageID: "m2"})
+	st.LinkTaskMessage(linked.ID, tSamiL, "m3", "evidence")
+	plain, _ := st.CreateTask(&db.Task{Title: "plain", Kind: db.KindOnMe, OriginChatJID: group, OriginMessageID: "m4"})
+	// Hidden in the LID form only; the tasks use the phone form or the LID.
+	if err := st.HideChat(tSamiL); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []db.Task
+	for _, form := range []string{tSami, tSamiL} {
+		call(t, s.handleTasks, "GET", "/api/v2/tasks?chat="+form, nil, &got)
+		if len(got) != 0 {
+			t.Errorf("chat=%s: hidden chat leaked %d tasks", form, len(got))
+		}
+		var c db.TaskCounts
+		call(t, s.handleTaskCounts, "GET", "/api/v2/tasks/counts?chat="+form, nil, &c)
+		if c != (db.TaskCounts{}) {
+			t.Errorf("chat=%s: hidden chat counts %+v", form, c)
+		}
+	}
+	call(t, s.handleTasks, "GET", "/api/v2/tasks?chat="+group, nil, &got)
+	if len(got) != 1 || got[0].ID != plain.ID {
+		t.Errorf("group list must hold only the plain task, got %d", len(got))
+	}
+	call(t, s.handleTasks, "GET", "/api/v2/tasks", nil, &got)
+	if len(got) != 1 || got[0].ID != plain.ID {
+		t.Errorf("full list must hold only the plain task, got %d", len(got))
+	}
+	var c db.TaskCounts
+	call(t, s.handleTaskCounts, "GET", "/api/v2/tasks/counts", nil, &c)
+	if c.OnMe != 1 {
+		t.Errorf("counts must leave out hidden tasks: %+v", c)
+	}
+
+	// Unlocked: only the task made in the hidden chat.
+	tok := s.hiddenUnlocker.Mint()
+	call(t, s.handleTasks, "GET", "/api/v2/tasks?unlock="+tok, nil, &got)
+	if len(got) != 1 || got[0].ID != inDM.ID {
+		t.Errorf("unlocked list: want the hidden DM task, got %d", len(got))
+	}
+}

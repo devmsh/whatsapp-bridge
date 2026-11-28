@@ -294,17 +294,6 @@ func (s *Store) ListTasksFiltered(f TaskFilter) ([]Task, error) {
 	return s.scanTaskList(rows)
 }
 
-// TasksForChat returns tasks made in the chat or linked to any message in it.
-func (s *Store) TasksForChat(chatJID string) ([]Task, error) {
-	cond, args := s.chatCond(chatJID)
-	rows, err := s.DB.Query(`SELECT `+taskColumns()+` FROM tasks WHERE `+cond+
-		` ORDER BY updated_at DESC`, args...)
-	if err != nil {
-		return nil, err
-	}
-	return s.scanTaskList(rows)
-}
-
 // TasksForCircle returns tasks pinned to the circle or whose linked chats belong
 // to it (including nested circles).
 func (s *Store) TasksForCircle(circleID int64) ([]Task, error) {
