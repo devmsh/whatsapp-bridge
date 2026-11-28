@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api, type Chat, type Circle, type Contact, type Me, type Task, type TaskCounts } from '../api'
 import { useTaskActions } from '../hooks/useTaskActions'
 import { RemindDraft } from './RemindDraft'
@@ -86,6 +86,25 @@ export function TasksView({
     localStorage.setItem('tasks.viewPrefs', JSON.stringify(next))
   }
 
+  // Closed groups, kept per view and grouping between visits.
+  const collapseKey = `tasks.collapsed.${key}.${groupBy}`
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed(collapseKey))
+  useEffect(() => setCollapsed(loadCollapsed(collapseKey)), [collapseKey])
+  const saveCollapsed = (next: Set<string>) => {
+    setCollapsed(next)
+    try {
+      localStorage.setItem(collapseKey, JSON.stringify([...next]))
+    } catch {
+      /* storage full or blocked: keep it in memory only */
+    }
+  }
+  const toggleGroup = (k: string) => {
+    const next = new Set(collapsed)
+    if (next.has(k)) next.delete(k)
+    else next.add(k)
+    saveCollapsed(next)
+  }
+
   const list = useMemo(
     () => acts.view.filter((t) => matchesView(t, selection) || acts.linger.has(t.id)),
     [acts.view, acts.linger, selection],
@@ -168,15 +187,26 @@ export function TasksView({
     body = groups.map((g) => {
       const open = g.tasks.filter(isOpen).length
       const canRemind = groupBy === 'person' && g.person && g.tasks.some((t) => t.kind !== 'on_me' && isOpen(t))
+      const closed = collapsed.has(g.key)
       return (
         <section key={g.key}>
           <div className="mb-1.5 mt-3.5 flex items-center gap-2 text-xs text-neutral-400 first:mt-0.5">
+            <button
+              onClick={() => toggleGroup(g.key)}
+              aria-expanded={!closed}
+              title={closed ? 'Open this group' : 'Close this group'}
+              className="flex min-w-0 items-center gap-2 rounded-md py-0.5 pr-1 text-left hover:text-neutral-200"
+            >
+              <span aria-hidden className={'inline-block w-3 text-[10px] transition-transform ' + (closed ? '' : 'rotate-90')}>
+                ▶
+              </span>
             {g.person && <Avatar name={g.label} size={22} />}
             {g.color && <span className="h-2 w-2 rounded-full" style={{ background: g.color }} />}
             <b dir="auto" className="text-[13px] text-neutral-200">
               {g.label}
             </b>
             <span>{g.person ? `${open} open` : g.tasks.length}</span>
+            </button>
             <span className="flex-1" />
             {canRemind && (
               <button
@@ -189,7 +219,7 @@ export function TasksView({
               </button>
             )}
           </div>
-          {g.tasks.map((t) => (
+          {!closed && g.tasks.map((t) => (
             <TaskRow
               key={t.id}
               t={t}
@@ -265,6 +295,16 @@ export function TasksView({
                 <option value="newest">Newest first</option>
                 <option value="oldest">Oldest first</option>
               </select>
+              {groups.length > 1 && (
+                <button
+                  onClick={() =>
+                    saveCollapsed(collapsed.size >= groups.length ? new Set() : new Set(groups.map((g) => g.key)))
+                  }
+                  className="rounded-md px-2 py-1 text-xs text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200"
+                >
+                  {collapsed.size >= groups.length ? 'Open all' : 'Close all'}
+                </button>
+              )}
             </div>
           )}
           {creating && (
@@ -352,4 +392,14 @@ function Empty({ title, hint, children }: { title: string; hint: string; childre
       {children}
     </div>
   )
+}
+
+// loadCollapsed reads the closed group keys saved for one view + grouping.
+function loadCollapsed(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key)
+    return new Set(raw ? (JSON.parse(raw) as string[]) : [])
+  } catch {
+    return new Set()
+  }
 }
