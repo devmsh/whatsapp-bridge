@@ -71,6 +71,7 @@ func seedScopeDM(t *testing.T, st *db.Store, sender string) {
 		{ID: "IDK", Sender: meJID, IsFromMe: true, Content: "والله مش عارف كيف اكتبه", Timestamp: now + 2*day},
 		{ID: "IMG", Sender: sender, IsFromMe: fromMe, Content: "[image:store/images/IMG.jpg]",
 			MediaType: "image", Timestamp: now + 6*day},
+		{ID: "SAY", Sender: sender, IsFromMe: fromMe, Content: "بس قعدت اخلص عقدك", Timestamp: now + 6*day + 300},
 		{ID: "HI", Sender: aliDM, Content: "صباح الخير", Timestamp: now + 6*day + 4000},
 	} {
 		m.ChatJID = aliDM
@@ -209,5 +210,135 @@ func TestRecheckCapAsksDeliveriesFirst(t *testing.T) {
 	}
 	if got, _ := st.GetTask(tk.ID); got.Status != "done" {
 		t.Errorf("with a cap of 1 the screenshot chunk must be asked first; status = %q", got.Status)
+	}
+}
+
+// alwaysClose is a model that says the IMG line finishes task id.
+func alwaysClose(id *int64) *fakeModel {
+	return &fakeModel{complete: func(in extract.CompletionInput) []extract.ProposedCompletion {
+		for _, l := range in.Chunk.Lines {
+			if l.MessageID == "IMG" && !l.Context {
+				return []extract.ProposedCompletion{{TaskID: *id, EvidenceID: "#IMG",
+					Evidence: l.Text, Confidence: 0.95}}
+			}
+		}
+		return nil
+	}}
+}
+
+// TestRequesterProofNeedsARealGap: code, not only the model, refuses an
+// image from the person who asked when it may be the material to start the
+// work, and any image when nothing says it came after the ask.
+func TestRequesterProofNeedsARealGap(t *testing.T) {
+	const lidOfAli = aliLID + "@lid"
+	cases := []struct {
+		name   string
+		imgAt  int64  // seconds after the ask
+		sender string // who sends the image
+		owner  string // the task's assignee
+		noAsk  bool   // the ask message is not stored
+		closes bool
+	}{
+		{"image before the ask", -600, aliDM, meJID, false, false},
+		{"template right after the ask", 300, aliDM, meJID, false, false},
+		{"two hours after, same talk", 7200, aliDM, meJID, false, false},
+		{"days after", 3 * 86400, aliDM, meJID, false, true},
+		{"days after, sender in LID form", 3 * 86400, lidOfAli, meJID, false, true},
+		{"no ask time known", 3 * 86400, aliDM, meJID, true, false},
+		{"no owner, a third person", 3 * 86400, saraJID, "", false, false},
+		{"no owner, the requester", 3 * 86400, aliDM, "", false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st := newStore(t)
+			seedAli(t, st)
+			group := "team@g.us"
+			st.StoreChat(&db.Chat{JID: group, Name: "Team"})
+			ask := time.Now().Unix() - 5*86400
+			if !c.noAsk {
+				storeMsg(t, st, db.Message{ID: "ASK", ChatJID: group, Sender: aliDM,
+					Content: "ابعتلي سكوب الشغل تبع الاستشارات عشان العقود", Timestamp: ask})
+			}
+			storeMsg(t, st, db.Message{ID: "IMG", ChatJID: group, Sender: c.sender,
+				Content: "[image:store/images/IMG.jpg]", MediaType: "image", Timestamp: ask + c.imgAt})
+			storeMsg(t, st, db.Message{ID: "SAY", ChatJID: group, Sender: c.sender,
+				Content: "هاد السكوب كامل زي ما طلبت", Timestamp: ask + c.imgAt + 60})
+			describe(t, st, group, "IMG", "Screenshot of a consulting scope of work")
+			tk, err := st.CreateTask(&db.Task{
+				Title: scopeTask, OriginChatJID: group, OriginMessageID: "ASK",
+				AssigneeJID: c.owner, CreatorJID: aliDM, ReviewStatus: db.ReviewAccepted,
+			})
+			if err != nil {
+				t.Fatalf("CreateTask: %v", err)
+			}
+			id := tk.ID
+			model := alwaysClose(&id)
+			d := extract.Deps{Store: st, Extractor: model, Loc: riyadh(t)}
+			if _, err := extract.RecheckCompletions(context.Background(), d, group, 0); err != nil {
+				t.Fatalf("RecheckCompletions: %v", err)
+			}
+			if got, _ := st.GetTask(tk.ID); (got.Status == "done") != c.closes {
+				t.Errorf("status = %q, want closed = %v", got.Status, c.closes)
+			}
+		})
+	}
+}
+
+// TestOtherTasksRequesterCannotCloseThisTask: in a group, Sara asked for
+// task B and Ali asked for task A. Sara's image is proof for B at most,
+// never for A, even when the model proposes A.
+func TestOtherTasksRequesterCannotCloseThisTask(t *testing.T) {
+	st := newStore(t)
+	seedAli(t, st)
+	group := "team@g.us"
+	st.StoreChat(&db.Chat{JID: group, Name: "Team"})
+	ask := time.Now().Unix() - 5*86400
+	storeMsg(t, st, db.Message{ID: "ASKA", ChatJID: group, Sender: aliDM, Content: "ابعتلي سكوب الشغل", Timestamp: ask})
+	storeMsg(t, st, db.Message{ID: "ASKB", ChatJID: group, Sender: saraJID, Content: "جهزلي تصميم البوستر", Timestamp: ask + 60})
+	storeMsg(t, st, db.Message{ID: "IMG", ChatJID: group, Sender: saraJID,
+		Content: "[image:store/images/IMG.jpg]", MediaType: "image", Timestamp: ask + 3*86400})
+	describe(t, st, group, "IMG", "Screenshot of a consulting scope of work")
+	a, _ := st.CreateTask(&db.Task{Title: scopeTask, OriginChatJID: group, OriginMessageID: "ASKA",
+		AssigneeJID: meJID, CreatorJID: aliDM, ReviewStatus: db.ReviewAccepted})
+	b, _ := st.CreateTask(&db.Task{Title: "تصميم البوستر", OriginChatJID: group, OriginMessageID: "ASKB",
+		AssigneeJID: meJID, CreatorJID: saraJID, ReviewStatus: db.ReviewAccepted})
+	id := a.ID
+	d := extract.Deps{Store: st, Extractor: alwaysClose(&id), Loc: riyadh(t)}
+	if _, err := extract.RecheckCompletions(context.Background(), d, group, 0); err != nil {
+		t.Fatalf("RecheckCompletions: %v", err)
+	}
+	if got, _ := st.GetTask(a.ID); got.Status == "done" {
+		t.Error("Sara's image closed Ali's task")
+	}
+	if got, _ := st.GetTask(b.ID); got.Status == "done" {
+		t.Error("task B was never proposed, it must stay open")
+	}
+}
+
+// TestBareImageInAQuietChunkCostsNoCall: in a live run, a chunk with no
+// work in it and an image followed only by "تمام" asks no completion call;
+// the same image with real words after it does.
+func TestBareImageInAQuietChunkCostsNoCall(t *testing.T) {
+	for _, c := range []struct {
+		after string
+		asks  bool
+	}{{"تمام", false}, {"بس قعدت اخلص عقدك", true}} {
+		t.Run(c.after, func(t *testing.T) {
+			st := newStore(t)
+			seedAli(t, st)
+			now := time.Now().Unix() - 10*86400
+			storeMsg(t, st, db.Message{ID: "ASK", ChatJID: aliDM, Sender: aliDM, Content: "ابعتلي السكوب", Timestamp: now})
+			openScopeTask(t, st)
+			img := now + 5*86400
+			storeMsg(t, st, db.Message{ID: "IMG", ChatJID: aliDM, Sender: aliDM,
+				Content: "[image:store/images/IMG.jpg]", MediaType: "image", Timestamp: img})
+			storeMsg(t, st, db.Message{ID: "SAY", ChatJID: aliDM, Sender: aliDM, Content: c.after, Timestamp: img + 60})
+			describe(t, st, aliDM, "IMG", "Screenshot of a consulting scope of work")
+			model := &fakeModel{}
+			run(t, st, model, aliDM, img-1, false)
+			if got := len(model.checked) > 0; got != c.asks {
+				t.Errorf("completion asked = %v, want %v", got, c.asks)
+			}
+		})
 	}
 }

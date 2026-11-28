@@ -610,10 +610,12 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					OriginChatJID: spec.ChatJID, OriginMessageID: originID,
 					MessageIDs:  itemMessageIDs(sv.th),
 					AssigneeJID: sv.th.OwnerJID, OwnerIsMe: me.Is(sv.th.OwnerJID),
-					AskedAt:     sv.th.Items[0].Line.TS,
-					CreatorJID:  sv.th.CreatorJID,
-					CreatorName: contactName(d.Store, sv.th.CreatorJID),
-					CreatorIsMe: sv.th.CreatorJID != "" && me.Is(sv.th.CreatorJID),
+					AskedAt:      sv.th.Items[0].Line.TS,
+					CreatorJID:   sv.th.CreatorJID,
+					CreatorName:  contactName(d.Store, sv.th.CreatorJID),
+					CreatorIsMe:  sv.th.CreatorJID != "" && me.Is(sv.th.CreatorJID),
+					OwnerForms:   idForms(d.Store, sv.th.OwnerJID),
+					CreatorForms: idForms(d.Store, sv.th.CreatorJID),
 				})
 				if originID != "" {
 					origins[originID] = true
@@ -680,7 +682,7 @@ func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	}
 	for _, l := range c.Lines {
 		if l.MessageID == id && !l.Context {
-			return afterAsk(c, task, l) && fileFromParty(task, l) && quoteMatches(l, p.Evidence) &&
+			return afterAsk(c, task, l) && fileFromParty(c, task, l) && quoteMatches(l, p.Evidence) &&
 				!LooksUnfinished(l.Text)
 		}
 	}
@@ -769,32 +771,115 @@ func afterAsk(c Chunk, t OpenTask, l Line) bool {
 // fileFromParty: a sent file or image is proof only when one of the
 // task's two people sent it: the owner, or the person who asked (he may do
 // the work himself and send a screenshot of it). Never a third person. For
-// work on me the owner is a message from me; else the assignee. With no
-// owner known, the model decides. The model still decides if the file is
-// the finished work and not the material to start it.
-func fileFromParty(t OpenTask, l Line) bool {
+// work on me the owner is a message from me; else the assignee.
+//
+// The person who asked often sends material to START the work ("do it like
+// this" and a screenshot), right after he asks. So his file or image counts
+// only with a real gap: at least requesterGap after the ask, and not in the
+// same chunk as the ask (unless a day apart). With no ask time known, no file is proof: nothing
+// says it came after. The model still decides if it is the finished work.
+func fileFromParty(c Chunk, t OpenTask, l Line) bool {
 	if !isSentMedia(l) {
 		return true
 	}
-	if !t.OwnerIsMe && t.AssigneeJID == "" {
+	if t.AskedAt == 0 || l.TS <= t.AskedAt {
+		return false
+	}
+	if isOwner(t, l) {
 		return true
 	}
-	return isParty(t, l)
+	if !isRequester(t, l) {
+		return false
+	}
+	gap := l.TS - t.AskedAt
+	if gap < requesterGap {
+		return false
+	}
+	// The same chunk as the ask is the same talk. A recheck puts the ask in
+	// with lines from days later, only so the model can match them; there a
+	// gap of a day is talk enough apart.
+	if gap < sameTalkGap {
+		for _, x := range c.Lines {
+			if x.MessageID == t.OriginMessageID {
+				return false
+			}
+		}
+	}
+	return true
 }
+
+// requesterGap is the least time between the ask and a file from the person
+// who asked, for that file to count as the finished work. Past sameTalkGap,
+// the ask may share the chunk.
+const requesterGap, sameTalkGap = 3600, 86400
 
 // isParty says the line comes from the task's owner or its requester.
 func isParty(t OpenTask, l Line) bool {
+	return isOwner(t, l) || isRequester(t, l)
+}
+
+// isOwner says the line comes from the person who must do the work. With
+// no owner known, nobody is the owner.
+func isOwner(t OpenTask, l Line) bool {
 	if l.FromMe {
-		return t.OwnerIsMe || t.CreatorIsMe
+		return t.OwnerIsMe
 	}
-	from := partyDigits(l.SenderJID)
+	return !t.OwnerIsMe && t.AssigneeJID != "" && sameForms(l.SenderJID, t.AssigneeJID, t.OwnerForms)
+}
+
+// isRequester says the line comes from the person who asked for the work.
+func isRequester(t OpenTask, l Line) bool {
+	if l.FromMe {
+		return t.CreatorIsMe
+	}
+	return !t.CreatorIsMe && t.CreatorJID != "" && sameForms(l.SenderJID, t.CreatorJID, t.CreatorForms)
+}
+
+// sameForms says sender is the person jid, in any known id form.
+func sameForms(sender, jid string, forms []string) bool {
+	from := partyDigits(sender)
 	if from == "" {
 		return false
 	}
-	if !t.OwnerIsMe && t.AssigneeJID != "" && from == partyDigits(t.AssigneeJID) {
+	if from == partyDigits(jid) {
 		return true
 	}
-	return !t.CreatorIsMe && t.CreatorJID != "" && from == partyDigits(t.CreatorJID)
+	for _, f := range forms {
+		if f != "" && f == from {
+			return true
+		}
+	}
+	return false
+}
+
+// idForms are the bare digits of every id form of a person: the JID's own
+// digits, and its phone or LID twin from the contacts table.
+func idForms(store *db.Store, jid string) []string {
+	d := partyDigits(jid)
+	if d == "" {
+		return nil
+	}
+	seen := map[string]bool{d: true}
+	out := []string{d}
+	rows, err := store.DB.Query(`SELECT COALESCE(jid,''), COALESCE(phone,''), COALESCE(lid,'') FROM contacts
+		WHERE jid = ?1 OR phone = ?2 OR lid = ?2 OR lid = ?2 || '@lid' OR jid = ?2 || '@lid'`, jid, d)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a, b, c string
+		if rows.Scan(&a, &b, &c) != nil {
+			continue
+		}
+		for _, x := range []string{a, b, c} {
+			if x = partyDigits(x); x != "" && !seen[x] {
+				seen[x] = true
+				out = append(out, x)
+			}
+		}
+	}
+	return out
 }
 
 // isSentMedia says a line is a sent document or image.
@@ -914,6 +999,8 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 	rows.Close()
 	for i := range out {
 		out[i].MessageIDs = taskMessageIDs(store, out[i].ID, chatJID)
+		out[i].OwnerForms = idForms(store, out[i].AssigneeJID)
+		out[i].CreatorForms = idForms(store, out[i].CreatorJID)
 	}
 	return out
 }
