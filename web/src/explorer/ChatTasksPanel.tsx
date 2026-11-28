@@ -90,14 +90,34 @@ export function ChatTasksPanel({
     }
   }
 
+  // Closed groups in this panel (kept while the app is open).
+  const [closedSections, setClosedSections] = useState<Set<string>>(new Set())
+  const toggleSection = (label: string) =>
+    setClosedSections((prev) => {
+      const next = new Set(prev)
+      if (next.has(label)) next.delete(label)
+      else next.add(label)
+      return next
+    })
+
   const section = (label: string, list: Task[], showChat: boolean) =>
     list.length > 0 && (
       <section>
         <div className="mb-1.5 mt-3.5 flex items-center gap-2 text-xs text-neutral-400 first:mt-0.5">
-          <b className="text-[13px] text-neutral-200">{label}</b>
-          <span>{list.length}</span>
+          <button
+            onClick={() => toggleSection(label)}
+            aria-expanded={!closedSections.has(label)}
+            title={closedSections.has(label) ? 'Open this group' : 'Close this group'}
+            className="flex items-center gap-2 rounded-md py-0.5 pr-1 text-left hover:text-neutral-200"
+          >
+            <span aria-hidden className={'inline-block w-3 text-[10px] transition-transform ' + (closedSections.has(label) ? '' : 'rotate-90')}>
+              ▶
+            </span>
+            <b className="text-[13px] text-neutral-200">{label}</b>
+            <span>{list.length}</span>
+          </button>
         </div>
-        {list.map((t) => (
+        {!closedSections.has(label) && list.map((t) => (
           <TaskRow
             key={t.id}
             t={t}
