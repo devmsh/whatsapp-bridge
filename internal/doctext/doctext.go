@@ -10,6 +10,7 @@ package doctext
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,7 +171,7 @@ func Read(ctx context.Context, path string, kind Kind) (string, error) {
 	case KindRich:
 		raw, err = exec.CommandContext(ctx, "/usr/bin/textutil", "-convert", "txt", "-stdout", path).Output()
 	case KindXLSX:
-		raw, err = exec.CommandContext(ctx, "/usr/bin/unzip", "-p", path, "xl/sharedStrings.xml").Output()
+		raw, err = limitedOutput(exec.CommandContext(ctx, "/usr/bin/unzip", "-p", path, "xl/sharedStrings.xml"), 256*1024)
 		if err == nil {
 			raw = []byte(xmlText(string(raw)))
 		}
@@ -215,6 +216,28 @@ func xmlText(x string) string {
 	x = xmlTagRe.ReplaceAllString(x, "")
 	r := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'")
 	return r.Replace(x)
+}
+
+// limitedOutput runs cmd and keeps at most n bytes of its output, then stops
+// it. A huge sheet must not fill the memory just to keep 1,500 characters.
+func limitedOutput(cmd *exec.Cmd, n int64) ([]byte, error) {
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	b, readErr := io.ReadAll(io.LimitReader(out, n))
+	if int64(len(b)) >= n {
+		cmd.Process.Kill()
+		cmd.Wait()
+		return b, nil
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, err
+	}
+	return b, readErr
 }
 
 func readHead(path string, n int64) ([]byte, error) {

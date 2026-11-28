@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -60,6 +61,11 @@ const (
 	// a worker on does not walk the whole history. A backfill sets it.
 	mediaSinceKey      = "media_since"
 	mediaDefaultWindow = 48 * time.Hour
+	maxBackfillDays    = 60
+
+	// skipImagesOff marks a picture sent as a file that was skipped because
+	// images were off. Turning images on deletes these rows so they run.
+	skipImagesOff = "image descriptions are off"
 )
 
 // mediaUnderstandingEnabled is the master switch for the AI media-understanding
@@ -225,6 +231,13 @@ func (m *MediaUnderstandingManager) setEnabled(kind string, enabled bool) {
 	if !mediaUnderstandingEnabled {
 		return // feature parked behind the rate-limit guard; ignore toggle writes
 	}
+	if kind == "image" && enabled {
+		// Pictures sent as files were skipped while images were off. Let
+		// the file worker pick them again.
+		m.s.store.DB.Exec(`DELETE FROM media_understanding
+			WHERE kind = ? AND status = ? AND error = ?`,
+			db.MUDocText, db.MUSkipped, skipImagesOff)
+	}
 	val := "0"
 	if enabled {
 		val = "1"
@@ -247,8 +260,8 @@ func (m *MediaUnderstandingManager) since() int64 {
 // image and file workers. The normal worker queue does the work, newest
 // first, 2 at a time per kind.
 func (m *MediaUnderstandingManager) startBackfill(days int) int64 {
-	if days > 365 {
-		days = 365
+	if days > maxBackfillDays {
+		days = maxBackfillDays
 	}
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
 	m.s.store.PutSyncState(mediaSinceKey, fmt.Sprint(since))
@@ -312,12 +325,15 @@ func (m *MediaUnderstandingManager) drain(kind string, parallel int) {
 		// Run `parallel` workers over this batch.
 		ch := make(chan db.PendingMediaMessage)
 		var wg sync.WaitGroup
+		var failed atomic.Bool
 		for i := 0; i < parallel; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				for p := range ch {
-					m.processOne(p)
+					if err := m.processOne(p); err != nil {
+						failed.Store(true)
+					}
 				}
 			}()
 		}
@@ -326,15 +342,23 @@ func (m *MediaUnderstandingManager) drain(kind string, parallel int) {
 		}
 		close(ch)
 		wg.Wait()
+		if failed.Load() {
+			// A result could not be saved. Picking the same rows again now
+			// would repeat the model calls, so wait for the next tick.
+			fmt.Println("media-understanding: could not save a result; pausing", kind)
+			return
+		}
 	}
 }
 
-func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
+// processOne handles one queued message. The error is only a failed save of
+// the result; a failed model call or file read is stored as an 'error' row.
+func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) error {
 	key := p.MediaType + ":" + p.ChatJID + ":" + p.MessageID
 	m.mu.Lock()
 	if m.running[key] {
 		m.mu.Unlock()
-		return
+		return nil
 	}
 	m.running[key] = true
 	m.mu.Unlock()
@@ -344,10 +368,13 @@ func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
 		m.mu.Unlock()
 	}()
 
-	cwd, _ := filepath.Abs(".")
-	path := p.MediaPath
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(cwd, path)
+	path, err := safeMediaPath(m.mediaRoot(), p.MediaPath)
+	if err != nil {
+		// Never read a file outside the media folders, whatever the row says.
+		kind := map[string]string{"audio": db.MUTranscript, "image": db.MUDescription,
+			"document": db.MUDocText}[p.MediaType]
+		return m.s.store.UpsertMU(&db.MediaUnderstanding{ChatJID: p.ChatJID, MessageID: p.MessageID,
+			Kind: kind, Status: db.MUSkipped, Error: err.Error()})
 	}
 
 	switch p.MediaType {
@@ -390,7 +417,7 @@ func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
 				}
 			}
 		}
-		m.s.store.UpsertMU(muRow)
+		return m.s.store.UpsertMU(muRow)
 
 	case "image":
 		desc, err := m.describeImage(path, p.Mime)
@@ -406,11 +433,60 @@ func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
 			muRow.Status = db.MUOK
 			muRow.Content = strings.TrimSpace(desc)
 		}
-		m.s.store.UpsertMU(muRow)
+		return m.s.store.UpsertMU(muRow)
 
 	case "document":
-		m.s.store.UpsertMU(m.readDocument(p, path))
+		return m.s.store.UpsertMU(m.readDocument(p, path))
 	}
+	return nil
+}
+
+// mediaSubdirs are the only folders the workers may read from, under the
+// media root (config MediaDir, "store" by default).
+var mediaSubdirs = []string{"images", "audio", "documents"}
+
+func (m *MediaUnderstandingManager) mediaRoot() string {
+	if m.s.mediaDir != "" {
+		return m.s.mediaDir
+	}
+	if m.s.cfg != nil && m.s.cfg.MediaDir != "" {
+		return m.s.cfg.MediaDir
+	}
+	return "store"
+}
+
+// safeMediaPath turns a stored media_path into an absolute path and checks it
+// stays inside one of the media folders, after symlinks are resolved. The
+// file name part came from another phone, so a path that climbs out
+// ("../../.env") or a link that points out is refused.
+func safeMediaPath(root, p string) (string, error) {
+	if p == "" {
+		return "", fmt.Errorf("unsafe media path: empty")
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		rootAbs = r
+	}
+	abs := p
+	if !filepath.IsAbs(abs) {
+		cwd, _ := filepath.Abs(".")
+		abs = filepath.Join(cwd, abs)
+	}
+	abs = filepath.Clean(abs)
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("media file: %w", err)
+	}
+	for _, sub := range mediaSubdirs {
+		dir := filepath.Join(rootAbs, sub) + string(filepath.Separator)
+		if strings.HasPrefix(real, dir) {
+			return real, nil
+		}
+	}
+	return "", fmt.Errorf("unsafe media path: outside the media folders")
 }
 
 // readDocument reads the text of one file, but only when its name says too
@@ -433,7 +509,7 @@ func (m *MediaUnderstandingManager) readDocument(p db.PendingMediaMessage, path 
 		return skip("no local reader")
 	case doctext.KindImage:
 		if !m.enabledFor("image") {
-			return skip("image descriptions are off")
+			return skip(skipImagesOff)
 		}
 		text, err = m.describeImage(path, p.Mime)
 		text = doctext.Clip(text, doctext.MaxRunes)
@@ -737,11 +813,17 @@ If the image contains Arabic text, transcribe it in Arabic; keep English in Engl
 If the image is uninformative (blank, decorative), output exactly: Uninformative.
 Do not run any commands or use any tools. Output only the description text.`
 
+// describeSlots is the one limit on image model calls, shared by the image
+// worker and the file worker (pictures sent as files). At most 2 at once.
+var describeSlots = make(chan struct{}, 2)
+
 // describeImage runs the configured image describer on one image file.
 func (m *MediaUnderstandingManager) describeImage(path, mime string) (string, error) {
 	if mime == "" {
 		mime = "image/jpeg"
 	}
+	describeSlots <- struct{}{}
+	defer func() { <-describeSlots }()
 	ctx, cancel := newTimeoutCtx(3 * time.Minute)
 	defer cancel()
 	return m.imageDescriber().Describe(ctx, path, mime, imageDescribePrompt)

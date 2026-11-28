@@ -56,6 +56,7 @@ const response = query({
   options: {
     ...claudeOptions,
     systemPrompt: 'You describe one image for a personal task tracker. Reply with the description only.',
+    tools: [], // no built-in tools at all
     allowedTools: [],
     disallowedTools: [
       'Bash', 'Read', 'Write', 'Edit', 'NotebookEdit',

@@ -72,7 +72,15 @@ func (s *Store) ChatTwinForms(jid string) []string {
 // embedTextSQL is the text a message is embedded from: content, else the
 // caption, else the media understanding text (voice-note transcript or image
 // description) when it is ready.
-const embedTextSQL = `COALESCE(NULLIF(TRIM(m.content), ''), NULLIF(TRIM(m.media_caption), ''),
+//
+// A document whose text was read (doc_text) uses its "[document:<name>]"
+// content plus that text, so the vector carries what the file says.
+const embedTextSQL = `COALESCE(
+	CASE WHEN m.media_type = 'document' THEN (SELECT TRIM(COALESCE(m.content, '') || ' ' || mu.content)
+	  FROM media_understanding mu
+	  WHERE mu.chat_jid = m.chat_jid AND mu.message_id = m.id AND mu.kind = 'doc_text'
+	    AND mu.status = 'ok' AND TRIM(mu.content) != '') END,
+	NULLIF(TRIM(m.content), ''), NULLIF(TRIM(m.media_caption), ''),
 	(SELECT mu.content FROM media_understanding mu
 	  WHERE mu.chat_jid = m.chat_jid AND mu.message_id = m.id
 	    AND mu.status = 'ok' AND TRIM(mu.content) != ''
