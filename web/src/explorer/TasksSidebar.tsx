@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Circle, Task, TaskCounts } from '../api'
 import { CircleTree, type RowCounts } from './circles/CircleTree'
+import { descendantIds } from './circleTree'
 import { isOpen, RED_BADGE, type TaskViewName, type TasksSelection } from './taskUtil'
 
 export type { TasksSelection } from './taskUtil'
@@ -70,11 +71,20 @@ export function TasksSidebar({
   // Only circles with open tasks, shown as the shared tree (their parents
   // stay, so a sub-circle still sits under its parent).
   const withTasks = useMemo(() => new Set([...byCircle].filter(([, n]) => n > 0).map(([id]) => id)), [byCircle])
+  // The count on a row is the open tasks of the circle and its sub-circles,
+  // so it matches the list a click shows (a task is counted once).
   const treeCounts = useMemo(() => {
     const m = new Map<number, RowCounts>()
-    for (const [id, n] of byCircle) m.set(id, { open: n })
+    if (withTasks.size === 0) return m
+    const open = tasks.filter((t) => t.review_status !== 'rejected' && isOpen(t) && (t.circle_ids || []).length > 0)
+    for (const c of circles) {
+      const scope = new Set([c.id, ...descendantIds(circles, c.id)])
+      if (![...scope].some((id) => withTasks.has(id))) continue
+      const n = open.filter((t) => (t.circle_ids || []).some((id) => scope.has(id))).length
+      if (n > 0) m.set(c.id, { open: n })
+    }
     return m
-  }, [byCircle])
+  }, [tasks, circles, withTasks])
   return (
     <nav aria-label="Task lists" className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
       {shownLists(counts, selected).map((l) => (

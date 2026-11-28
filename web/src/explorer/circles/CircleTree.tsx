@@ -53,8 +53,11 @@ export interface CircleTreeProps {
   onEscape?: () => void
   label?: string
   emptyText?: ReactNode
-  /** Small buttons at the end of a tree row (shown on hover and focus). */
-  rowActions?: (n: CircleNode) => ReactNode
+  /** Small buttons at the end of a tree row (shown on hover and focus).
+   *  They sit next to the row, not inside it. Give each button the tabIndex
+   *  you get: only the row that holds the tree's Tab stop has tabbable
+   *  buttons, so the tree stays one Tab stop plus that row's buttons. */
+  rowActions?: (n: CircleNode, tabIndex: 0 | -1) => ReactNode
   /** Something to show just under a tree row (like a "new sub-circle" box). */
   afterRow?: (n: CircleNode) => ReactNode
   /** Drag a row onto another to move it there. */
@@ -221,6 +224,9 @@ export function CircleTree({
 
   function onKeyDown(e: React.KeyboardEvent) {
     const inInput = e.target === inputRef.current
+    // Only the search box and the rows use the tree keys. Keys from other
+    // things in the tree (row buttons, the "new sub-circle" box) are theirs.
+    if (!inInput && (e.target as HTMLElement).getAttribute?.('role') !== 'treeitem') return
     const r = rows[activeIndex]
     switch (e.key) {
       case 'ArrowDown':
@@ -266,8 +272,13 @@ export function CircleTree({
         return
       case 'Escape':
         if (q) {
-          e.preventDefault()
-          e.stopPropagation()
+          // Clearing the search is not an overlay. With no onEscape (the
+          // tree is on a page, not in a popup), let the Esc go on, so the
+          // privacy relock still fires.
+          if (onEscape) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
           setQ('')
           inputRef.current?.focus()
         } else if (onEscape) {
@@ -324,109 +335,109 @@ export function CircleTree({
     const name =
       c.name + (cnt.text ? `, ${cnt.text}` : '') + (off ? `, ${off}` : '') + (isBusy ? ', saving' : '')
 
+    const acts = node && rowActions ? rowActions(node, r.key === tabKey ? 0 : -1) : null
+
     return (
       <div key={r.key}>
-        <div
-          ref={(el) => {
-            if (el) rowRefs.current.set(r.key, el)
-            else rowRefs.current.delete(r.key)
-          }}
-          role="treeitem"
-          aria-level={depth + 1}
-          aria-label={name}
-          aria-selected={mode === 'navigate' ? isOn : undefined}
-          aria-checked={mode === 'pick' ? isChecked : undefined}
-          aria-expanded={r.kind === 'node' && r.hasKids ? r.open : undefined}
-          aria-disabled={off || isBusy ? true : undefined}
-          tabIndex={r.key === tabKey ? 0 : -1}
-          title={off}
-          onFocus={() => setActiveKey(r.key)}
-          onClick={() => {
-            setActiveKey(r.key)
-            pick(c)
-          }}
-          draggable={canDrag}
-          onDragStart={(e) => {
-            if (!node) return
-            e.dataTransfer.setData('text/plain', String(c.id))
-            e.dataTransfer.effectAllowed = 'move'
-            setDragging({ id: c.id, from: node.parentId })
-          }}
-          onDragEnd={() => {
-            setDragging(null)
-            setOverKey(null)
-          }}
-          onDragOver={(e) => {
-            if (dragging && node && dragging.id !== c.id) {
-              e.preventDefault()
-              setOverKey(r.key)
-            }
-          }}
-          onDragLeave={() => setOverKey((k) => (k === r.key ? null : k))}
-          onDrop={(e) => {
-            e.preventDefault()
-            const d = dragging
-            setDragging(null)
-            setOverKey(null)
-            if (d && drag && d.id !== c.id && d.from !== c.id) drag.onMove(d.id, d.from, c.id)
-          }}
-          style={{ paddingInlineStart: 8 + depth * 16 }}
-          className={
-            'group flex min-h-[34px] w-full cursor-pointer select-none items-center gap-2 rounded-lg pe-2 text-start text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ' +
-            (isOver
-              ? 'bg-emerald-500/10 ring-2 ring-inset ring-emerald-500'
-              : isOn
-                ? 'bg-neutral-800 font-semibold text-neutral-100'
-                : 'text-neutral-200 hover:bg-neutral-900') +
-            (off || isBusy ? ' cursor-default opacity-50' : '') +
-            (dragging?.id === c.id ? ' opacity-50' : '')
-          }
-        >
-          <span
-            aria-hidden="true"
-            onClick={(e) => {
-              if (r.kind !== 'node' || !r.hasKids) return
-              e.stopPropagation()
-              setFold(c.id, r.open)
+        <div className="group flex items-center">
+          <div
+            ref={(el) => {
+              if (el) rowRefs.current.set(r.key, el)
+              else rowRefs.current.delete(r.key)
             }}
+            role="treeitem"
+            aria-level={depth + 1}
+            aria-label={name}
+            aria-selected={mode === 'navigate' ? isOn : undefined}
+            aria-checked={mode === 'pick' ? isChecked : undefined}
+            aria-expanded={r.kind === 'node' && r.hasKids ? r.open : undefined}
+            aria-disabled={off || isBusy ? true : undefined}
+            tabIndex={r.key === tabKey ? 0 : -1}
+            title={off}
+            onFocus={() => setActiveKey(r.key)}
+            onClick={() => {
+              setActiveKey(r.key)
+              pick(c)
+            }}
+            draggable={canDrag}
+            onDragStart={(e) => {
+              if (!node) return
+              e.dataTransfer.setData('text/plain', String(c.id))
+              e.dataTransfer.effectAllowed = 'move'
+              setDragging({ id: c.id, from: node.parentId })
+            }}
+            onDragEnd={() => {
+              setDragging(null)
+              setOverKey(null)
+            }}
+            onDragOver={(e) => {
+              if (dragging && node && dragging.id !== c.id) {
+                e.preventDefault()
+                setOverKey(r.key)
+              }
+            }}
+            onDragLeave={() => setOverKey((k) => (k === r.key ? null : k))}
+            onDrop={(e) => {
+              e.preventDefault()
+              const d = dragging
+              setDragging(null)
+              setOverKey(null)
+              if (d && drag && d.id !== c.id && d.from !== c.id) drag.onMove(d.id, d.from, c.id)
+            }}
+            style={{ paddingInlineStart: 8 + depth * 16 }}
             className={
-              'grid h-4 w-4 shrink-0 place-items-center text-[10px] text-neutral-500 hover:text-neutral-200 ' +
-              (r.kind === 'node' && r.open ? 'rotate-90' : 'rtl:-scale-x-100')
+              'flex min-h-[34px] min-w-0 flex-1 cursor-pointer select-none items-center gap-2 rounded-lg pe-2 text-start text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ' +
+              (isOver
+                ? 'bg-emerald-500/10 ring-2 ring-inset ring-emerald-500'
+                : isOn
+                  ? 'bg-neutral-800 font-semibold text-neutral-100'
+                  : 'text-neutral-200 hover:bg-neutral-900') +
+              (off || isBusy ? ' cursor-default opacity-50' : '') +
+              (dragging?.id === c.id ? ' opacity-50' : '')
             }
           >
-            {r.kind === 'node' && r.hasKids ? '▶' : ''}
-          </span>
-          {mode === 'pick' && (
             <span
               aria-hidden="true"
+              onClick={(e) => {
+                if (r.kind !== 'node' || !r.hasKids) return
+                e.stopPropagation()
+                setFold(c.id, r.open)
+              }}
               className={
-                'flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[11px] ' +
-                (isChecked ? 'border-emerald-500 bg-emerald-500 text-neutral-950' : 'border-neutral-600')
+                'grid h-4 w-4 shrink-0 place-items-center text-[10px] text-neutral-500 hover:text-neutral-200 ' +
+                (r.kind === 'node' && r.open ? 'rotate-90' : 'rtl:-scale-x-100')
               }
             >
-              {isChecked ? '✓' : ''}
+              {r.kind === 'node' && r.hasKids ? '▶' : ''}
             </span>
-          )}
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.color || '#737373' }} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate">
-              <bdi>{c.name}</bdi>
-            </span>
-            {r.kind === 'flat' && r.sub && (
-              <span className="block truncate text-[11.5px] font-normal text-neutral-500">
-                <bdi>{r.sub}</bdi>
+            {mode === 'pick' && (
+              <span
+                aria-hidden="true"
+                className={
+                  'flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[11px] ' +
+                  (isChecked ? 'border-emerald-500 bg-emerald-500 text-neutral-950' : 'border-neutral-600')
+                }
+              >
+                {isChecked ? '✓' : ''}
               </span>
             )}
-          </span>
-          {isBusy && <span className="shrink-0 text-xs text-neutral-500">…</span>}
-          {cnt.node}
-          {node && rowActions && (
-            <span
-              className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100"
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.stopPropagation()}
-            >
-              {rowActions(node)}
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.color || '#737373' }} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">
+                <bdi>{c.name}</bdi>
+              </span>
+              {r.kind === 'flat' && r.sub && (
+                <span className="block truncate text-[11.5px] font-normal text-neutral-500">
+                  <bdi>{r.sub}</bdi>
+                </span>
+              )}
+            </span>
+            {isBusy && <span className="shrink-0 text-xs text-neutral-500">…</span>}
+            {cnt.node}
+          </div>
+          {acts && (
+            <span className="flex shrink-0 items-center gap-0.5 pe-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+              {acts}
             </span>
           )}
         </div>

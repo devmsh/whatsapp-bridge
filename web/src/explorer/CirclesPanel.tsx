@@ -182,7 +182,7 @@ export function CirclesPanel({
         emptyText="No circles yet. Create one to group chats and contacts."
         onSelect={onOpen}
         drag={{ onMove: move }}
-        rowActions={(n) => (
+        rowActions={(n, tabIndex) => (
           <>
             <button
               onClick={() => {
@@ -191,6 +191,7 @@ export function CirclesPanel({
               }}
               aria-label={`New sub-circle in ${n.circle.name}`}
               title="New sub-circle"
+              tabIndex={tabIndex}
               className={actionBtn}
             >
               +
@@ -200,6 +201,7 @@ export function CirclesPanel({
                 onClick={() => move(n.circle.id, n.parentId, null)}
                 aria-label={`Move ${n.circle.name} to the top level`}
                 title="Move to the top level"
+                tabIndex={tabIndex}
                 className={actionBtn}
               >
                 ⤒

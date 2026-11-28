@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Circle } from '../api'
 import { CirclePicker, useChatCircles } from './circles/CirclePicker'
 
@@ -15,6 +15,12 @@ export function ChatCircles({
 }) {
   const state = useChatCircles(jid, onChanged)
   const [open, setOpen] = useState(false)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  // Esc closes the list and puts focus back on the button.
+  const close = () => {
+    setOpen(false)
+    btnRef.current?.focus()
+  }
 
   useEffect(() => setOpen(false), [jid])
 
@@ -23,6 +29,7 @@ export function ChatCircles({
   return (
     <div className="relative shrink-0">
       <button
+        ref={btnRef}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         className="flex items-center gap-1.5 rounded-lg border border-neutral-700 px-2.5 py-1.5 text-xs text-neutral-300 transition hover:bg-neutral-800"
@@ -57,7 +64,7 @@ export function ChatCircles({
             aria-label="Edit circles"
             className="absolute end-0 top-9 z-20 flex max-h-80 w-72 flex-col rounded-lg border border-neutral-700 bg-neutral-950 py-2 shadow-xl"
           >
-            <CirclePicker circles={circles} state={state} onClose={() => setOpen(false)} />
+            <CirclePicker circles={circles} state={state} onClose={close} />
           </div>
         </>
       )}

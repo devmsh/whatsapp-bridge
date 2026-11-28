@@ -75,10 +75,16 @@ export const isNew = (t: Task) =>
   requestedAt(t) >= now() - 2 * 86400
 
 // matchesView says if a task belongs in a sidebar list.
-export function matchesView(t: Task, sel: TasksSelection): boolean {
+// For a circle, `scope` is the circle and all its sub-circles (a parent shows
+// its sub-circles' tasks). Without it, only the circle itself counts.
+export function matchesView(t: Task, sel: TasksSelection, scope?: Set<number>): boolean {
   if (sel.kind === 'view' && sel.view === 'rejected') return t.review_status === 'rejected'
   if (t.review_status === 'rejected') return false
-  if (sel.kind === 'circle') return isOpen(t) && (t.circle_ids || []).includes(sel.id)
+  if (sel.kind === 'circle') {
+    if (!isOpen(t)) return false
+    const ids = t.circle_ids || []
+    return scope ? ids.some((id) => scope.has(id)) : ids.includes(sel.id)
+  }
   switch (sel.view) {
     case 'done':
       return t.status === 'done'

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Circle } from '../api'
 import { CircleTree } from './circles/CircleTree'
 
@@ -17,11 +17,19 @@ export function FocusSwitcher({
   onSelect: (id: number) => void
 }) {
   const [open, setOpen] = useState(false)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  // close hides the list and puts focus back on the button (Esc or a pick),
+  // so focus does not fall to the page body.
+  const close = () => {
+    setOpen(false)
+    btnRef.current?.focus()
+  }
   const active = activeCircleId != null ? circles.find((c) => c.id === activeCircleId) : undefined
 
   return (
     <div className="relative">
       <button
+        ref={btnRef}
         onClick={() => setOpen((v) => !v)}
         title="Focus mode"
         aria-label="Focus mode"
@@ -81,9 +89,9 @@ export function FocusSwitcher({
               label="Switch circle"
               onSelect={(id) => {
                 onSelect(id)
-                setOpen(false)
+                close()
               }}
-              onEscape={() => setOpen(false)}
+              onEscape={close}
             />
           </div>
         </>
