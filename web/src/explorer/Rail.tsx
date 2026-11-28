@@ -10,7 +10,7 @@ import { useState } from 'react'
 // "More" section can fold away the things you rarely open.
 //
 // The grouping follows WA's own: conversation surfaces first, then the
-// bridge's own features behind a divider (Circles, Focus, Tasks) so they read
+// bridge's own features behind a divider (Circles, Tasks) so they read
 // as native without pretending to be stock WhatsApp, then a collapsible More
 // for filed things, and finally Settings and your profile pinned to the
 // bottom.
@@ -22,7 +22,6 @@ export type RailItem =
   | 'starred'
   | 'mentions'
   | 'circles'
-  | 'focus'
   | 'tasks'
   | 'meetings'
   | 'debug'
@@ -93,11 +92,6 @@ export const RAIL_ICONS: Record<RailItem, React.ReactNode> = {
     <Icon>
       <circle cx="9" cy="9" r="5" />
       <circle cx="15" cy="15" r="5" />
-    </Icon>
-  ),
-  focus: (
-    <Icon>
-      <path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12z" />
     </Icon>
   ),
   tasks: (

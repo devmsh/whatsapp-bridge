@@ -50,7 +50,8 @@ import { StarredPanel } from './StarredPanel'
 import { QuickRepliesPanel } from './QuickRepliesPanel'
 import { WorkingHours } from './WorkingHours'
 import { CallsPanel } from './CallsPanel'
-import { FocusMode } from './FocusMode'
+import { CircleHome } from './circles/CircleHome'
+import { useCircleCounts } from './circles/useCircleCounts'
 import { useDesktopNotifications } from '../hooks/useDesktopNotifications'
 import { useUnreadBadge } from '../hooks/useUnreadBadge'
 import { useScheduledAutopilot } from '../hooks/useScheduledMessages'
@@ -73,15 +74,20 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // The URL (hash) is the only source for which circle page is open.
   // See router/hash.ts for the routes.
   const route = useRoute()
-  const [tab, setTab] = useState<Tab>(() =>
-    parseHash(window.location.hash).kind === 'circles' ? 'circles' : 'chats',
-  )
+  const [tab, setTab] = useState<Tab>(() => {
+    const k = parseHash(window.location.hash).kind
+    return k === 'circles' || k === 'circle' ? 'circles' : 'chats'
+  })
   const [selected, setSelected] = useState<string | null>(null)
-  // The circle open in Focus Mode (a full-screen view for now), from the URL.
-  const focusCircleId = route.kind === 'circle' ? route.id : null
-  // The circle page tab from the URL (home | people | settings). Kept here
-  // for the circle home page (next step); Focus Mode does not use it yet.
+  // The circle page open in the main area, from the URL.
+  const circleId = route.kind === 'circle' ? route.id : null
+  // The circle page tab from the URL (home | people | settings).
   const circleTab = route.kind === 'circle' ? route.tab : null
+  // Focus: a switch on the circle page. First version: a bar at the top of
+  // the app that brings you back to the circle. No global filter yet.
+  const [focusId, setFocusId] = useState<number | null>(null)
+  // The chat open in the circle page's side panel (null when none).
+  const [circleChat, setCircleChat] = useState<string | null>(null)
   // Tracks whether the initial circles fetch has resolved (even if it came
   // back empty), so the validation effect below can distinguish "circles
   // haven't loaded yet" from "the user genuinely has zero circles".
@@ -467,9 +473,9 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
       showProfiling || showBriefing || showStarred || showQuickReplies ||
       showWorkingHours || showUnlock || recoOpen ||
       hideTarget !== null || unlockPrompt !== null || selectedTask !== null
-    // Focus Mode is not an overlay here. Its own Escape steps stand aside
-    // while hidden chats are unlocked, so the first Escape relocks. The
-    // relock goes to the normal list, which also closes Focus.
+    // The circle page and Focus are not overlays here. Their own Escape
+    // steps stand aside while hidden chats are unlocked, so the first
+    // Escape relocks. The relock goes to the normal list.
 
     async function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape' || e.defaultPrevented) return
@@ -499,11 +505,32 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     hideTarget, unlockPrompt, selectedTask,
   ])
 
+  // Escape, last step: turn Focus off. Overlays, menus and the circle side
+  // panel use Escape first (they mark the press with preventDefault), and
+  // the hidden-chats relock always wins, so one press never does two things.
+  useEffect(() => {
+    if (focusId == null) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (isUnlocked() || hasAnyChatUnlock()) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
+        const v = (t as HTMLInputElement).value
+        if (t.tagName === 'SELECT' || t.isContentEditable || (v && v.length > 0)) return
+      }
+      if (document.querySelector('.fixed.inset-0')) return
+      e.preventDefault()
+      setFocusId(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focusId])
+
   // Deep links into a chat, from two sources:
   //
   //   - 'wa-open-chat', dispatched by the macOS shell (macapp/) when a
-  //     notification banner is clicked. FocusMode listens for the same event;
-  //     this handles the normal (non-focus) layout.
+  //     notification banner is clicked. It opens the chat in the normal
+  //     layout (leaving a circle page).
   //   - a '#chat=<jid>' fragment, so a chat can be opened by URL the way
   //     WhatsApp Web supports.
   //
@@ -528,14 +555,19 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     }
   }, [openChat])
 
+  // The chat on screen: the circle page's side panel chat while a circle
+  // page is open, else the open chat.
+  const onCirclePage = tab === 'circles' && circleId != null && !recoOpen && !unassignedOpen
+  const visibleJid = onCirclePage ? circleChat : selected
+
   // Tell the macOS shell which chat is on screen so it can suppress banners
   // for the thread the user is already reading.
   useEffect(() => {
     ;(window as any).webkit?.messageHandlers?.app?.postMessage({
       type: 'visible-chat',
-      jid: selected,
+      jid: visibleJid,
     })
-  }, [selected])
+  }, [visibleJid])
 
   // Called by ChatUnlockModal once Touch ID succeeded and a per-chat token
   // was stored. We fetch the chat row (now authorised by the new token via
@@ -660,18 +692,28 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   useEffect(() => {
     if (
       circlesLoaded &&
-      focusCircleId != null &&
-      !circles.some((c) => c.id === focusCircleId)
+      circleId != null &&
+      !circles.some((c) => c.id === circleId)
     ) {
       navigate({ kind: 'circles' }, { replace: true })
     }
-  }, [circles, circlesLoaded, focusCircleId])
+  }, [circles, circlesLoaded, circleId])
 
-  // URL -> tab. Back/Forward onto #/circles shows the Circles tab; leaving
-  // it (to an empty URL) goes back to chats. Only sets state, never the URL.
+  // Focus on a circle that is gone (deleted, merged) turns off.
   useEffect(() => {
-    if (route.kind === 'circles' && tab !== 'circles') setTab('circles')
+    if (circlesLoaded && focusId != null && !circles.some((c) => c.id === focusId)) setFocusId(null)
+  }, [circles, circlesLoaded, focusId])
+
+  // URL -> tab. Back/Forward onto #/circles or a circle page shows the
+  // Circles tab; leaving it (to an empty URL) goes back to chats. Only sets
+  // state, never the URL. Opening a circle closes Suggestions / Unsorted.
+  useEffect(() => {
+    if ((route.kind === 'circles' || route.kind === 'circle') && tab !== 'circles') setTab('circles')
     else if (route.kind === 'none' && tab === 'circles') setTab('chats')
+    if (route.kind === 'circle') {
+      setRecoOpen(false)
+      setUnassignedOpen(false)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route])
 
@@ -681,7 +723,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   useEffect(() => {
     if (tab === 'circles' && route.kind !== 'circles' && route.kind !== 'circle') {
       navigate({ kind: 'circles' })
-    } else if (tab !== 'circles' && route.kind === 'circles') {
+    } else if (tab !== 'circles' && (route.kind === 'circles' || route.kind === 'circle')) {
       navigate({ kind: 'none' })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -766,7 +808,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   const notifications = useDesktopNotifications({
     chats,
     nameMap,
-    selectedJid: selected,
+    selectedJid: visibleJid,
     onOpenChat: openChat,
   })
   // Stash fire() in a ref so the SSE useEffect (which subscribes once on
@@ -803,13 +845,11 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     navigate({ kind: 'circle', id, tab: 'home' })
   }, [])
 
-  // leaveFocus closes the circle page. It adds a history entry, so Back
-  // opens the circle again. From the Circles tab it goes back to the list.
-  const leaveFocus = useCallback(() => {
-    navigate(tab === 'circles' ? { kind: 'circles' } : { kind: 'none' })
-  }, [tab])
+  // Row counts for the circle tree (needs you, open tasks, next meeting).
+  const circleCounts = useCircleCounts(circles, tab === 'circles')
 
   const openReco = useCallback(() => {
+    if (parseHash(window.location.hash).kind === 'circle') navigate({ kind: 'circles' })
     setSelected(null)
     setSelectedTask(null)
     setUnassignedOpen(false)
@@ -824,6 +864,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   }, [])
 
   const openUnassigned = useCallback(() => {
+    if (parseHash(window.location.hash).kind === 'circle') navigate({ kind: 'circles' })
     setSelected(null)
     setSelectedTask(null)
     setRecoOpen(false)
@@ -840,9 +881,15 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // The Tasks tab renders its list in <main> (the sidebar holds only the
   // scope picker), so treat that tab as "show main" on mobile too.
   const showMainMobile =
-    detailOpen || tab === 'tasks' || tab === 'meetings' || tab === 'debug' || tab === 'mentions'
+    detailOpen ||
+    onCirclePage ||
+    tab === 'tasks' ||
+    tab === 'meetings' ||
+    tab === 'debug' ||
+    tab === 'mentions'
   // Back steps up one level: detail → its list, then list → chats.
   const closeMobileDetail = () => {
+    if (onCirclePage) return navigate({ kind: 'circles' })
     if (selected != null) return setSelected(null)
     if (recoOpen) return setRecoOpen(false)
     if (unassignedOpen) return setUnassignedOpen(false)
@@ -855,54 +902,6 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     if (tab === 'debug') return setTab('chats')
     if (tab === 'mentions') return setTab('chats')
   }
-
-  if (focusCircleId != null)
-    return (
-      <FocusMode
-        circleId={focusCircleId}
-        circles={circles}
-        chats={chats}
-        contacts={contacts}
-        groups={groups}
-        nameMap={nameMap}
-        mentionIndex={mentionIndex}
-        selfDigits={selfDigits}
-        liveMsg={liveMsg}
-        allTags={tags}
-        contactTags={contactTags}
-        chatDrafts={chatDrafts}
-        consumeChatDraft={consumeChatDraft}
-        allTasks={allTasks}
-        me={me}
-        initialManaging={false}
-        tab={circleTab ?? 'home'}
-        pendingJumpId={pendingJumpId}
-        onJumpHandled={() => setPendingJumpId(null)}
-        onSent={(m) => setChats((prev) => bumpChat(prev, m, selectedRef.current))}
-        onCirclesChanged={reloadCircles}
-        onTagsChanged={reloadTags}
-        onTasksChanged={bumpTasks}
-            onOpenTask={(id) => {
-          navigate({ kind: 'none' })
-          openTask(id)
-        }}
-        onOpenChatTasks={(jid) => {
-          navigate({ kind: 'none' })
-          openChatTasks(jid)
-        }}
-        onOpenTasks={(id) => {
-          navigate({ kind: 'none' })
-          openCircleTasks(id)
-        }}
-        onOpenChat={(jid, draft) => {
-          navigate({ kind: 'none' })
-          openChat(jid, draft)
-        }}
-        onOpenCircle={openCircle}
-        onExit={leaveFocus}
-        onSwitchCircle={openCircle}
-      />
-    )
 
   // Maps a rail pick onto whichever piece of existing state owns that surface.
   // Some rail entries are tabs, some are overlay panels — the rail hides that.
@@ -924,10 +923,6 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         setChatView('archived')
         setTab('chats')
         return
-      case 'focus':
-        // Focus Mode needs a circle: show the Circles list to pick one.
-        setTab('circles')
-        return
       case 'chats':
         setChatView('normal')
         setTab('chats')
@@ -937,8 +932,30 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     }
   }
 
+  const focusCircle = focusId != null ? circles.find((c) => c.id === focusId) : undefined
+
   return (
-    <div className="flex h-screen overflow-hidden bg-neutral-950 text-neutral-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-neutral-950 text-neutral-100">
+      {focusCircle && (
+        // Focus bar: always on top of the app while Focus is on.
+        <div className="flex shrink-0 items-center justify-center gap-2 bg-emerald-700 px-3 py-1 text-[13px] text-white">
+          <span className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/60" style={{ backgroundColor: focusCircle.color }} />
+          <span>Focus:</span>
+          <button
+            onClick={() => openCircle(focusCircle.id)}
+            className="max-w-[40vw] truncate font-semibold hover:underline"
+            title="Open the circle"
+          >
+            <bdi>{focusCircle.name}</bdi>
+          </button>
+          <span aria-hidden>·</span>
+          <button onClick={() => setFocusId(null)} className="underline hover:no-underline">
+            Exit
+          </button>
+          <kbd className="hidden rounded border border-white/50 px-1 text-[11px] md:inline">Esc</kbd>
+        </div>
+      )}
+    <div className="flex min-h-0 flex-1 overflow-hidden">
       {showSettings && <MediaSettings onClose={() => setShowSettings(false)} />}
       {showPrivacy && <PrivacySettings onClose={() => setShowPrivacy(false)} />}
       {showSelfProfile && <SelfProfile device={device} onClose={() => setShowSelfProfile(false)} />}
@@ -1235,11 +1252,9 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
           />
         </div>
 
-        {/* No tab row and no Focus switcher here: the left rail owns
-            navigation now, which is how WhatsApp does it. Contacts is reached
-            through the compose button in the header ("New chat"), and Focus
-            Mode through the rail — it falls back to the Circles list when
-            there is no circle to resume. */}
+        {/* No tab row here: the left rail owns navigation, which is how
+            WhatsApp does it. Contacts is reached through the compose button
+            in the header ("New chat"). Focus is a switch on a circle page. */}
 
         {tab === 'chats' && (
           <ChatList
@@ -1270,7 +1285,8 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         {tab === 'circles' && (
           <CirclesPanel
             circles={circles}
-            selected={recoOpen || unassignedOpen ? null : focusCircleId}
+            counts={circleCounts}
+            selected={recoOpen || unassignedOpen ? null : circleId}
             recoActive={recoOpen}
             unassignedActive={unassignedOpen}
             unassignedCount={unassignedCount}
@@ -1309,8 +1325,9 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
           'min-w-0 flex-1 flex-col ' + (showMainMobile ? 'flex' : 'hidden md:flex')
         }
       >
-        {/* Mobile-only back bar: returns to the list pane. Hidden on md+. */}
-        {showMainMobile && (
+        {/* Mobile-only back bar: returns to the list pane. Hidden on md+.
+            A circle page has its own "‹ Circles" button. */}
+        {showMainMobile && !onCirclePage && (
           <button
             onClick={closeMobileDetail}
             className="flex shrink-0 items-center gap-1.5 border-b border-neutral-800 px-3 py-2.5 text-sm text-neutral-300 transition hover:text-neutral-100 md:hidden"
@@ -1380,6 +1397,43 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             onOpenChat={openChat}
             onOpenMessage={openTaskMessage}
           />
+        ) : tab === 'circles' && circleId != null ? (
+          <CircleHome
+            circleId={circleId}
+            tab={circleTab ?? 'home'}
+            circles={circles}
+            chats={chats}
+            contacts={contacts}
+            groups={groups}
+            nameMap={nameMap}
+            mentionIndex={mentionIndex}
+            selfDigits={selfDigits}
+            liveMsg={liveMsg}
+            allTags={tags}
+            contactTags={contactTags}
+            allTasks={allTasks}
+            me={me}
+            taskVersion={taskVersion}
+            focusOn={focusId === circleId}
+            onFocus={(on) => setFocusId(on ? circleId : null)}
+            onVisibleChat={setCircleChat}
+            onCirclesChanged={reloadCircles}
+            onTagsChanged={reloadTags}
+            onTasksChanged={bumpTasks}
+            onOpenCircleTasks={openCircleTasks}
+            onOpenTasksPage={() => {
+              setSelectedTask(null)
+              setTaskSelection({ kind: 'view', view: 'on_me' })
+              setTab('tasks')
+            }}
+            onOpenMeeting={openMeeting}
+            onOpenChatTasks={openChatTasks}
+            onSent={(m) => setChats((prev) => bumpChat(prev, m, selectedRef.current))}
+            onBack={() => navigate({ kind: 'circles' })}
+            onDeleted={() => navigate({ kind: 'circles' }, { replace: true })}
+          />
+        ) : tab === 'circles' ? (
+          <CirclesEmpty />
         ) : selected ? (
           <div className="@container/chat relative flex h-full min-h-0">
           <div className="min-w-0 flex-1">
@@ -1434,6 +1488,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         )}
         </div>
       </main>
+    </div>
     </div>
   )
 }
@@ -1674,6 +1729,17 @@ function DndButton({
   )
 }
 
+
+function CirclesEmpty() {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+      <h2 className="text-base font-semibold text-neutral-200">Pick a circle</h2>
+      <p className="mx-auto max-w-xs text-sm text-neutral-400">
+        Each circle has its own page: what needs you, tasks, meetings, chats and people.
+      </p>
+    </div>
+  )
+}
 
 function EmptyState() {
   return (

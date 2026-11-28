@@ -444,6 +444,91 @@ export interface Circle {
   next_meeting_at?: number | null
 }
 
+// --- The circle home page: GET /api/v2/circles/{id}/home?subs=1|0 ---
+// See internal/db/circle_home.go for the source of each field.
+
+export interface HomeRef {
+  id: number
+  name: string
+  color: string
+}
+
+export interface HomeTaskCounts {
+  total: number
+  on_me: number
+  asked_by_me: number
+  team_client: number
+}
+
+export interface HomeCounts {
+  needs_you: number
+  open_tasks: HomeTaskCounts
+  maybe_done: number
+  meetings_next_14d: number
+  active_chats_30d: number
+}
+
+export interface HomeChild extends HomeRef {
+  counts: HomeCounts
+}
+
+export type NeedKind = 'overdue' | 'awaiting_reply' | 'due_today' | 'maybe_done' | 'mention'
+
+export interface NeedItem {
+  kind: NeedKind
+  score: number
+  task_id?: number
+  title: string
+  chat_jid?: string
+  chat_name?: string
+  ts: number
+  count?: number
+}
+
+export interface HomeMeeting {
+  id: number
+  title: string
+  status: string
+  review_status: string
+  starts_at: number
+  origin_chat_jid: string
+}
+
+export interface HomeChat {
+  jid: string
+  name: string
+  kind: 'group' | 'dm'
+  via: 'group' | 'manual' | 'computed'
+  last_message_at: number
+  unread_count: number
+  archived: boolean
+  awaiting_reply?: boolean
+}
+
+export interface HomePerson {
+  jid: string
+  name: string
+  circle_id?: number
+  manual?: boolean
+  other_circles: string[]
+}
+
+export interface CircleHome {
+  circle: Circle
+  subs: boolean
+  breadcrumb: HomeRef[]
+  children: HomeChild[]
+  counts: HomeCounts
+  needs_you: NeedItem[]
+  tasks: Task[]
+  meetings: { upcoming: HomeMeeting[]; recent: HomeMeeting[]; no_time: HomeMeeting[] }
+  chats: { active: HomeChat[]; quiet: HomeChat[] }
+  people: { fully_in: HomePerson[]; shared: HomePerson[] }
+  digest: { date: number; age_days: number } | null
+  stale: boolean
+  last_activity: number
+}
+
 export interface MemberSuggestion {
   type: 'group' | 'contact'
   ref: string
@@ -615,6 +700,8 @@ export interface Task {
   requested_at?: number // when the work was asked (origin message time)
   message_count: number
   circle_ids?: number[]
+  // circle_ids plus every parent circle above them (the roll-up).
+  circle_ids_all?: number[]
   // Who must act ('' = unknown, e.g. an old manual task).
   kind: TaskKind
   owner_name: string // the assignee's name ('' when nobody)
@@ -1522,6 +1609,13 @@ export const api = {
   },
   pushRecentCircle: (id: number) =>
     postBody<{ ids: number[] }>('/api/v2/circles/recent', { id }).then((d) => d.ids || []),
+  // circleHome is everything the circle home page shows. subs=false shows the
+  // circle alone, without its sub-circles.
+  circleHome: async (id: number, subs = true): Promise<CircleHome> => {
+    const res = await fetch(`/api/v2/circles/${id}/home?subs=${subs ? 1 : 0}`)
+    if (!res.ok) throw new Error(`${res.status}`)
+    return res.json()
+  },
   createCircle: (name: string, color: string) =>
     postBody<Circle>('/api/v2/circles', { name, color }),
   getCircle: async (id: number): Promise<CircleDetail> => {

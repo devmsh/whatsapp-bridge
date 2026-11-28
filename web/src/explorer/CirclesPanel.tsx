@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { api, type Circle } from '../api'
 import { pickColor } from './colors'
-import { CircleTree } from './circles/CircleTree'
+import { CircleTree, type RowCounts } from './circles/CircleTree'
 import { descendantIds } from './circleTree'
 
 // CirclesPanel is the Circles page sidebar: the shared circle tree (search,
-// recent, counts) plus a create box. Drag a circle onto another to move it
-// there; drop it on the "top level" box, or use ⤒, to take it out.
+// recent, counts per row) with a create box, and Suggestions and Unsorted
+// chats at the bottom. Drag a circle onto another to move it there; use ⤒
+// to take it out to the top level.
 export function CirclesPanel({
   circles,
+  counts,
   selected,
   recoActive,
   unassignedActive,
@@ -20,6 +22,7 @@ export function CirclesPanel({
   onChanged,
 }: {
   circles: Circle[]
+  counts?: Map<number, RowCounts>
   selected: number | null
   recoActive: boolean
   unassignedActive: boolean
@@ -105,38 +108,6 @@ export function CirclesPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <button
-        onClick={onOpenReco}
-        className={
-          'mx-2 mt-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ' +
-          (recoActive
-            ? 'bg-emerald-500/15 text-emerald-300'
-            : 'bg-neutral-800/60 text-neutral-200 hover:bg-neutral-800')
-        }
-      >
-        ✨ Recommendations
-      </button>
-
-      {/* The virtual "Unassigned" circle. It is not a row in the circles table
-          — it is every live group still waiting for a circle, so it shrinks to
-          zero as you file them and never needs cleaning up. */}
-      <button
-        onClick={onOpenUnassigned}
-        className={
-          'mx-2 mt-1.5 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ' +
-          (unassignedActive
-            ? 'bg-emerald-500/15 text-emerald-300'
-            : 'bg-neutral-800/60 text-neutral-200 hover:bg-neutral-800')
-        }
-      >
-        <span>📥 Unassigned</span>
-        {unassignedCount > 0 && (
-          <span className="ml-auto rounded-full bg-neutral-700 px-2 text-[11px] text-neutral-200">
-            {unassignedCount}
-          </span>
-        )}
-      </button>
-
       <div className="p-2">
         {creating ? (
           <div className="flex gap-2">
@@ -167,6 +138,11 @@ export function CirclesPanel({
             + New circle
           </button>
         )}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] text-neutral-400" aria-hidden="true">
+          <span className="rounded-full bg-red-500/15 px-1.5 font-bold text-red-400">2</span> need you
+          <span className="rounded-full bg-neutral-800 px-1.5 font-bold text-neutral-300">5</span> open tasks
+          <span>Mon = next meeting</span>
+        </div>
       </div>
 
       {error && (
@@ -175,6 +151,7 @@ export function CirclesPanel({
 
       <CircleTree
         circles={circles}
+        counts={counts}
         selectedId={selected}
         showRecent
         recordRecent
@@ -240,6 +217,34 @@ export function CirclesPanel({
           ) : null
         }
       />
+      {/* Suggestions and the computed "Unsorted chats" list sit at the
+          bottom, like the mockup. Unsorted is never stored: it is every live
+          chat still waiting for a circle. */}
+      <div className="shrink-0 border-t border-neutral-800 p-2">
+        <button
+          onClick={onOpenReco}
+          aria-current={recoActive ? 'page' : undefined}
+          className={
+            'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition ' +
+            (recoActive ? 'bg-neutral-800 font-semibold text-neutral-100' : 'text-neutral-200 hover:bg-neutral-900')
+          }
+        >
+          Suggestions
+        </button>
+        <button
+          onClick={onOpenUnassigned}
+          aria-current={unassignedActive ? 'page' : undefined}
+          className={
+            'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition ' +
+            (unassignedActive ? 'bg-neutral-800 font-semibold text-neutral-100' : 'text-neutral-200 hover:bg-neutral-900')
+          }
+        >
+          <span>Unsorted chats</span>
+          {unassignedCount > 0 && (
+            <span className="ms-auto rounded-full bg-neutral-800 px-2 text-[11px] text-neutral-300">{unassignedCount}</span>
+          )}
+        </button>
+      </div>
     </div>
   )
 }
