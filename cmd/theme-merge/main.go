@@ -4,7 +4,10 @@
 // theme the model named made a second theme with the same title. This tool
 // finds open themes of one chat with the same title (extract.TitleKey: case,
 // spaces, marks and Arabic letter forms set aside). In a group the assignee
-// must match too, the same rule the pipeline uses.
+// must match too, the same rule the pipeline uses. Time counts too, the
+// same rule as the pipeline: themes join only when their items are within
+// extract.TitleWindow (14 days) of each other. Themes with no known item
+// time are not held back.
 //
 // For each set it keeps the oldest theme id and moves into it, from every
 // other theme: the item lines, the message links (an origin becomes an
@@ -52,6 +55,9 @@ type theme struct {
 	Priority   string
 	DueAt      int64
 	Confidence float64
+	// First and Last are the message times of the oldest and newest item
+	// (origin and evidence links); 0 when not known.
+	First, Last int64
 }
 
 func main() {
@@ -126,10 +132,17 @@ func Run(conn *sql.DB, apply bool, out io.Writer) (int, error) {
 // findSets groups the open top-level themes by chat and title key (and by
 // assignee in a group). Each set is sorted oldest first.
 func findSets(conn *sql.DB) ([][]theme, error) {
-	rows, err := conn.Query(`SELECT id, title, description, origin_chat_jid, assignee_jid,
-		creator_jid, kind, review_status, priority, due_at, confidence FROM tasks
-		WHERE status IN ('open','in_progress') AND review_status != 'rejected'
-		  AND parent_id IS NULL AND origin_chat_jid != ''`)
+	rows, err := conn.Query(`SELECT t.id, t.title, t.description, t.origin_chat_jid, t.assignee_jid,
+		t.creator_jid, t.kind, t.review_status, t.priority, t.due_at, t.confidence,
+		COALESCE((SELECT MIN(m.timestamp) FROM task_messages tm JOIN messages m
+		          ON m.id = tm.message_id AND m.chat_jid = tm.chat_jid
+		          WHERE tm.task_id = t.id AND tm.role IN ('origin', 'evidence')), 0),
+		COALESCE((SELECT MAX(m.timestamp) FROM task_messages tm JOIN messages m
+		          ON m.id = tm.message_id AND m.chat_jid = tm.chat_jid
+		          WHERE tm.task_id = t.id AND tm.role IN ('origin', 'evidence')), 0)
+		FROM tasks t
+		WHERE t.status IN ('open','in_progress') AND t.review_status != 'rejected'
+		  AND t.parent_id IS NULL AND t.origin_chat_jid != ''`)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +151,7 @@ func findSets(conn *sql.DB) ([][]theme, error) {
 	for rows.Next() {
 		var t theme
 		if err := rows.Scan(&t.ID, &t.Title, &t.Desc, &t.Chat, &t.Assignee, &t.Creator,
-			&t.Kind, &t.Review, &t.Priority, &t.DueAt, &t.Confidence); err != nil {
+			&t.Kind, &t.Review, &t.Priority, &t.DueAt, &t.Confidence, &t.First, &t.Last); err != nil {
 			return nil, err
 		}
 		key := extract.TitleKey(t.Title)
@@ -156,14 +169,49 @@ func findSets(conn *sql.DB) ([][]theme, error) {
 	}
 	var out [][]theme
 	for _, g := range groups {
-		if len(g) < 2 {
-			continue
+		for _, c := range byTime(g) {
+			if len(c) < 2 {
+				continue
+			}
+			sort.Slice(c, func(i, j int) bool { return c[i].ID < c[j].ID })
+			out = append(out, c)
 		}
-		sort.Slice(g, func(i, j int) bool { return g[i].ID < g[j].ID })
-		out = append(out, g)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i][0].ID < out[j][0].ID })
 	return out, nil
+}
+
+// byTime splits themes with the same title into runs close in time: in
+// item time order, a theme joins the run when its oldest item is before
+// the run's newest item or within extract.TitleWindow of it. Themes with no known time
+// join the first run.
+func byTime(g []theme) [][]theme {
+	var unknown, known []theme
+	for _, t := range g {
+		if t.First == 0 {
+			unknown = append(unknown, t)
+		} else {
+			known = append(known, t)
+		}
+	}
+	sort.Slice(known, func(i, j int) bool { return known[i].First < known[j].First })
+	var runs [][]theme
+	var last int64
+	for _, t := range known {
+		if len(runs) == 0 || (t.First > last && !extract.WithinTitleWindow(t.First, last)) {
+			runs = append(runs, nil)
+			last = 0
+		}
+		runs[len(runs)-1] = append(runs[len(runs)-1], t)
+		if t.Last > last {
+			last = t.Last
+		}
+	}
+	if len(runs) == 0 {
+		runs = append(runs, nil)
+	}
+	runs[0] = append(runs[0], unknown...)
+	return runs
 }
 
 var priorityRank = map[string]int{"low": 0, "normal": 1, "high": 2}

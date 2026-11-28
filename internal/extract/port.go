@@ -126,6 +126,9 @@ type OpenTheme struct {
 	ChatJID     string
 	Direction   string
 	AssigneeJID string
+	// LastTS is the message time of the theme's newest item (0 when not
+	// known). The same title joins a theme only close to it in time.
+	LastTS int64
 }
 
 // OpenTask is an existing task the model is asked to watch for completions of.
