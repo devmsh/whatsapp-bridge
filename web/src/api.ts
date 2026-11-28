@@ -955,6 +955,7 @@ export interface RecMember {
 export interface Recommendation {
   id: string
   type: 'new_circle' | 'add_to_circle'
+  kind?: 'activity' // made from a chat you used in the last 30 days
   title: string
   reason: string
   score: number
@@ -967,6 +968,38 @@ export interface Recommendation {
 export interface RecsResponse {
   active: Recommendation[]
   hidden: Recommendation[]
+  uncovered?: { count: number; chats: UncoveredChat[] }
+}
+
+// UncoveredChat is a chat used in the last 30 days that is in no circle.
+// circle_id is the best fit, when there is one.
+export interface UncoveredChat {
+  kind: 'group' | 'contact'
+  jid: string
+  name: string
+  recent_count: number
+  last_message_at: number
+  circle_id?: number
+  circle_name?: string
+  reason?: string
+  shared?: number
+}
+
+// MergeResult says what merging one circle into another moves.
+export interface MergeResult {
+  source_id: number
+  source_name: string
+  target_id: number
+  target_name: string
+  members: number
+  sub_circles: number
+  parents: number // other parents that now hold the target
+  dropped_links: string[] // parents that cannot hold the target (a loop)
+  tasks: number
+  meetings: number
+  keywords: number
+  was_sub_circle: boolean
+  dry_run: boolean
 }
 
 // WorkingHoursConfig is the working-hours auto-mute feature configuration.
@@ -2082,6 +2115,22 @@ export const api = {
     postBody<{ success: boolean }>('/api/v2/circles/recommendations/dismiss', { id }),
   restoreRecommendation: (id: string) =>
     postBody<{ success: boolean }>('/api/v2/circles/recommendations/restore', { id }),
+  // applyRecommendation adds members to a circle (the suggested one or any
+  // other) and hides the suggestion. Pass id '' for a plain add.
+  applyRecommendation: (id: string, circleId: number, members: RecMember[]) =>
+    postBody<{ success: boolean; added: number }>('/api/v2/circles/recommendations/apply', {
+      id,
+      circle_id: circleId,
+      members,
+    }),
+  mergePreview: async (id: number, into: number): Promise<MergeResult> => {
+    const res = await fetch(`/api/v2/circles/${id}/merge?into=${into}`)
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error((data as { error?: string }).error || `${res.status}`)
+    return data as MergeResult
+  },
+  mergeCircle: (id: number, into: number) =>
+    postBody<MergeResult>(`/api/v2/circles/${id}/merge`, { into }),
   circlesForMember: async (type: 'group' | 'contact', ref: string): Promise<Circle[]> => {
     const res = await fetch(
       `/api/v2/circles/for-member?type=${type}&ref=${encodeURIComponent(ref)}`,

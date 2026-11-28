@@ -65,7 +65,8 @@ type RecMember struct {
 // Recommendation is one actionable suggestion.
 type Recommendation struct {
 	ID       string      `json:"id"`
-	Type     string      `json:"type"` // "new_circle" | "add_to_circle"
+	Type     string      `json:"type"`           // "new_circle" | "add_to_circle"
+	Kind     string      `json:"kind,omitempty"` // "activity" for suggestions from recent chats
 	Title    string      `json:"title"`
 	Reason   string      `json:"reason"`
 	Score    float64     `json:"score"`
@@ -179,17 +180,23 @@ func New(s *db.Store) *Engine { return &Engine{s: s} }
 type groupRec struct {
 	jid    string
 	name   string
-	tokens map[string]bool   // lowercased token keys
-	parts  map[string]bool   // canonical participant jids
+	tokens map[string]bool // lowercased token keys
+	parts  map[string]bool // canonical participant jids
 }
 
-// Recommend returns all candidate suggestions, best first (capped). The caller
-// filters dismissed ones and trims to its own limit. ownPhone is excluded from
-// "core people" since you are in all your own groups.
-func (e *Engine) Recommend(ownPhone string) ([]Recommendation, error) {
+// Recommend returns all candidate suggestions, best first, and the active
+// chats that are in no circle. Activity suggestions (from those chats) come
+// first; the other kinds are capped. The caller filters dismissed ones and
+// trims to its own limit. ownPhone is excluded from "core people" since you
+// are in all your own groups.
+func (e *Engine) Recommend(ownPhone string) ([]Recommendation, []UncoveredChat, error) {
+	unc, err := e.Uncovered(ownPhone)
+	if err != nil {
+		return nil, nil, err
+	}
 	groups, err := e.loadGroups()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	contactName := e.loadContactNames()
 	activity := e.loadActivity()
@@ -201,7 +208,13 @@ func (e *Engine) Recommend(ownPhone string) ([]Recommendation, error) {
 	partLabel := map[string]string{} // canonical part jid -> display label
 	partNamed := map[string]bool{}
 
+	// Only groups used in the last 60 days build name clusters. A shared word
+	// between old groups ("website", "Flow") is not a reason for a circle.
+	now := time.Now().Unix()
 	for _, g := range groups {
+		if !activeWithin(activity, g.jid, now, staleAfter) {
+			continue
+		}
 		for key := range g.tokens {
 			tokenGroups[key] = append(tokenGroups[key], g.jid)
 		}
@@ -237,11 +250,13 @@ func (e *Engine) Recommend(ownPhone string) ([]Recommendation, error) {
 	}
 
 	var recs []Recommendation
-	recs = append(recs, e.keywordRecs()...)
+	recs = append(recs, e.keywordRecs(activity)...)
 	recs = append(recs, e.newCircleRecs(tokenGroups, origForm, groupByJID, activity, partLabel, partNamed, circledGroups, ownPhone, contactName)...)
 	recs = append(recs, e.fillCircleRecs(circleGroupSets, circleContactSets, circleNames, groupByJID, activity, partLabel, partNamed, contactName, ownPhone)...)
 
 	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Score > recs[j].Score })
+
+	recs = dropHidden(recs, e.s.HiddenChatForms())
 
 	// keep a sensible number of candidates and give each new-circle a color
 	if len(recs) > 30 {
@@ -252,19 +267,57 @@ func (e *Engine) Recommend(ownPhone string) ([]Recommendation, error) {
 			recs[i].Color = palette[i%len(palette)]
 		}
 	}
-	return recs, nil
+	return append(activityRecs(unc), recs...), unc, nil
+}
+
+// dropHidden removes hidden chats (any JID form) from every suggestion, and
+// drops a suggestion left with no members.
+func dropHidden(recs []Recommendation, hidden map[string]bool) []Recommendation {
+	if len(hidden) == 0 {
+		return recs
+	}
+	out := recs[:0]
+	for _, r := range recs {
+		ms := []RecMember{}
+		for _, m := range r.Members {
+			if !hidden[m.Ref] {
+				ms = append(ms, m)
+			}
+		}
+		if len(ms) == 0 {
+			continue
+		}
+		r.Members = ms
+		out = append(out, r)
+	}
+	return out
+}
+
+// activeWithin reports whether a chat had a message in the last `secs`.
+func activeWithin(activity map[string]chatStat, jid string, now, secs int64) bool {
+	l := activity[jid].last
+	return l > 0 && now-l <= secs
 }
 
 // keywordRecs turns each circle's saved keywords into a high-priority
-// "add matches" suggestion (explicit user intent).
-func (e *Engine) keywordRecs() []Recommendation {
+// "add matches" suggestion (explicit user intent). Groups nobody used in the
+// last 60 days are left out: they are old projects, not things to file.
+func (e *Engine) keywordRecs(activity map[string]chatStat) []Recommendation {
 	var out []Recommendation
+	now := time.Now().Unix()
 	circles, _ := e.s.ListCircles()
 	for _, c := range circles {
 		if len(c.Keywords) == 0 {
 			continue
 		}
-		sugg, _, _ := e.s.SuggestForCircle(c.ID)
+		all, _, _ := e.s.SuggestForCircle(c.ID)
+		sugg := all[:0]
+		for _, sg := range all {
+			if sg.Type == "group" && !activeWithin(activity, sg.Ref, now, staleAfter) {
+				continue
+			}
+			sugg = append(sugg, sg)
+		}
 		if len(sugg) == 0 {
 			continue
 		}
@@ -385,8 +438,8 @@ func (e *Engine) newCircleRecs(
 			continue // no messages at all — not actionable
 		}
 		days := (now - maxLast) / 86400
-		if days > 180 {
-			continue // dead for half a year — skip
+		if days > staleAfter/86400 {
+			continue // not used for two months: skip
 		}
 
 		// build members + score
@@ -531,8 +584,8 @@ func (e *Engine) fillCircleRecs(
 			if gset[gj] {
 				continue
 			}
-			if l := activity[gj].last; l == 0 || now-l > 180*86400 {
-				continue // skip dead groups
+			if !activeWithin(activity, gj, now, staleAfter) {
+				continue // skip groups not used for two months
 			}
 			shared := ""
 			for t := range g.tokens {

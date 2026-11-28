@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
-import { api, type MemberType, type Recommendation, type RecsResponse } from '../api'
+import {
+  api,
+  type Circle,
+  type RecMember,
+  type Recommendation,
+  type RecsResponse,
+  type UncoveredChat,
+} from '../api'
 
 // RecommendationsView shows smart suggestions to build circles, each applyable
 // in one click. Hiding a card persists (it won't come back) and the next
@@ -14,6 +21,7 @@ export function RecommendationsView({
   const [recs, setRecs] = useState<RecsResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [showHidden, setShowHidden] = useState(false)
+  const [circles, setCircles] = useState<Circle[]>([])
 
   function load() {
     setLoading(true)
@@ -22,6 +30,10 @@ export function RecommendationsView({
       .then((r) => setRecs(r))
       .catch(() => setRecs({ active: [], hidden: [] }))
       .finally(() => setLoading(false))
+    api
+      .circles()
+      .then((cs) => setCircles([...cs].sort((a, b) => a.name.localeCompare(b.name))))
+      .catch(() => setCircles([]))
   }
 
   useEffect(load, [])
@@ -38,6 +50,12 @@ export function RecommendationsView({
 
   const active = recs?.active || []
   const hidden = recs?.hidden || []
+  const uncovered = recs?.uncovered?.chats || []
+
+  function applied() {
+    load()
+    onChanged()
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -55,10 +73,14 @@ export function RecommendationsView({
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {loading && <div className="py-10 text-center text-sm text-neutral-600">Analyzing…</div>}
+        {loading && !recs && <div className="py-10 text-center text-sm text-neutral-600">Analyzing…</div>}
+        {/* Stays mounted while it reloads, so an open list does not close. */}
+        {uncovered.length > 0 && <UncoveredList chats={uncovered} circles={circles} onApplied={applied} />}
         {!loading && active.length === 0 && (
           <div className="py-10 text-center text-sm text-neutral-600">
-            No suggestions right now. Create a few circles and check back.
+            {uncovered.length > 0
+              ? 'No other suggestions. Sort the chats above into circles.'
+              : 'No suggestions right now. Create a few circles and check back.'}
           </div>
         )}
         <div className="mx-auto flex max-w-2xl flex-col gap-3">
@@ -66,6 +88,7 @@ export function RecommendationsView({
             <RecCard
               key={r.id}
               rec={r}
+              circles={circles}
               onDismiss={() => dismiss(r.id)}
               onApplied={(circleId) => {
                 load()
@@ -113,15 +136,19 @@ export function RecommendationsView({
 
 function RecCard({
   rec,
+  circles,
   onDismiss,
   onApplied,
 }: {
   rec: Recommendation
+  circles: Circle[]
   onDismiss: () => void
   onApplied: (circleId?: number) => void
 }) {
   const [name, setName] = useState(rec.name || '')
   const [busy, setBusy] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [error, setError] = useState('')
 
   const groups = rec.members.filter((m) => m.type === 'group')
   const people = rec.members.filter((m) => m.type === 'contact')
@@ -129,18 +156,36 @@ function RecCard({
   async function apply() {
     if (busy) return
     setBusy(true)
+    setError('')
+    let createdId: number | undefined
     try {
       let circleId = rec.circle_id
       if (rec.type === 'new_circle') {
         const created = await api.createCircle(name.trim() || rec.name || 'Circle', rec.color || '#22c55e')
-        circleId = created.id
+        circleId = createdId = created.id
       }
-      if (circleId) {
-        for (const m of rec.members) {
-          await api.addCircleMember(circleId, m.type as MemberType, m.ref).catch(() => {})
-        }
-      }
-      onApplied(circleId)
+      if (circleId) await api.applyRecommendation(rec.id, circleId, rec.members)
+      // Opening the circle only makes sense for a new one.
+      onApplied(rec.type === 'new_circle' ? circleId : undefined)
+    } catch (e) {
+      // Do not leave an empty new circle behind.
+      if (createdId) await api.deleteCircle(createdId).catch(() => {})
+      setError(e instanceof Error ? e.message : 'Could not add')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // addTo puts the members into another, existing circle.
+  async function addTo(circleId: number) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.applyRecommendation(rec.id, circleId, rec.members)
+      onApplied()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add')
     } finally {
       setBusy(false)
     }
@@ -184,17 +229,199 @@ function RecCard({
         ))}
       </div>
 
-      <button
-        onClick={apply}
-        disabled={busy}
-        className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-medium text-neutral-950 transition hover:bg-emerald-400 disabled:opacity-50"
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={apply}
+          disabled={busy}
+          className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-medium text-neutral-950 transition hover:bg-emerald-400 disabled:opacity-50"
+        >
+          {busy
+            ? 'Adding…'
+            : rec.type === 'new_circle'
+              ? `Create circle (${rec.members.length})`
+              : rec.kind === 'activity'
+                ? `Add to ${circleName(circles, rec.circle_id)}`
+                : `Add ${rec.members.length}`}
+        </button>
+        {(rec.type === 'new_circle' || rec.kind === 'activity') &&
+          (picking ? (
+            <CirclePicker
+              circles={circles}
+              exclude={rec.circle_id}
+              busy={busy}
+              onPick={addTo}
+              onCancel={() => setPicking(false)}
+            />
+          ) : (
+            <button
+              onClick={() => setPicking(true)}
+              disabled={busy}
+              className="rounded-lg border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
+            >
+              {rec.type === 'new_circle' ? 'Add to circle…' : 'Pick another circle'}
+            </button>
+          ))}
+      </div>
+      {error && <div className="mt-2 text-xs text-red-400">{error}</div>}
+    </div>
+  )
+}
+
+function circleName(circles: Circle[], id?: number) {
+  return circles.find((c) => c.id === id)?.name || 'circle'
+}
+
+// CirclePicker is a small "choose a circle, then Add" control.
+function CirclePicker({
+  circles,
+  exclude,
+  busy,
+  onPick,
+  onCancel,
+}: {
+  circles: Circle[]
+  exclude?: number
+  busy: boolean
+  onPick: (id: number) => void
+  onCancel: () => void
+}) {
+  const options = circles.filter((c) => c.id !== exclude)
+  const [id, setId] = useState<number>(options[0]?.id || 0)
+  if (options.length === 0) {
+    return <span className="text-xs text-neutral-500">No circles yet.</span>
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <select
+        value={id}
+        onChange={(e) => setId(Number(e.target.value))}
+        aria-label="Circle"
+        className="rounded-lg border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-sm text-neutral-200 outline-none focus:border-neutral-500"
       >
-        {busy
-          ? 'Applying…'
-          : rec.type === 'new_circle'
-            ? `Create circle (${rec.members.length})`
-            : `Add ${rec.members.length}`}
+        {options.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      <button
+        onClick={() => id && onPick(id)}
+        disabled={busy || !id}
+        className="rounded-lg bg-emerald-500 px-3 py-1.5 text-sm font-medium text-neutral-950 hover:bg-emerald-400 disabled:opacity-50"
+      >
+        Add
       </button>
+      <button onClick={onCancel} className="px-1 text-sm text-neutral-500 hover:text-neutral-300">
+        Cancel
+      </button>
+    </span>
+  )
+}
+
+// UncoveredList is the "N active chats are in no circle" box. Each chat can
+// go to its suggested circle in one click, or to any circle you pick.
+function UncoveredList({
+  chats,
+  circles,
+  onApplied,
+}: {
+  chats: UncoveredChat[]
+  circles: Circle[]
+  onApplied: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const suggested = chats.filter((c) => c.circle_id).length
+  return (
+    <div className="mx-auto mb-4 max-w-2xl rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between gap-2 text-start"
+      >
+        <span className="text-sm font-medium text-amber-200">
+          {chats.length} active {chats.length === 1 ? 'chat is' : 'chats are'} in no circle
+        </span>
+        <span className="shrink-0 text-xs text-neutral-400">
+          {suggested} with a suggestion {open ? '▾' : '▸'}
+        </span>
+      </button>
+      <div className="mt-0.5 text-xs text-neutral-500">Used in the last 30 days. Busiest first.</div>
+      {open && (
+        <div className="mt-2 flex flex-col gap-1">
+          {chats.map((c) => (
+            <UncoveredRow key={c.jid} chat={c} circles={circles} onApplied={onApplied} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function UncoveredRow({
+  chat,
+  circles,
+  onApplied,
+}: {
+  chat: UncoveredChat
+  circles: Circle[]
+  onApplied: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [error, setError] = useState('')
+  const member: RecMember = { type: chat.kind, ref: chat.jid, label: chat.name }
+
+  async function addTo(id: number) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.applyRecommendation('', id, [member])
+      onApplied()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-neutral-900">
+      <span className="text-xs opacity-60">{chat.kind === 'group' ? '#' : '@'}</span>
+      <div className="min-w-0 flex-1">
+        <div dir="auto" className="truncate text-sm text-neutral-200">
+          {chat.name}
+        </div>
+        <div className="truncate text-[11px] text-neutral-500">
+          {chat.recent_count} messages{chat.reason ? ' · ' + chat.reason : ' · no circle fits yet'}
+        </div>
+        {error && <div className="text-[11px] text-red-400">{error}</div>}
+      </div>
+      {picking ? (
+        <CirclePicker
+          circles={circles}
+          busy={busy}
+          onPick={addTo}
+          onCancel={() => setPicking(false)}
+        />
+      ) : (
+        <span className="inline-flex shrink-0 gap-1.5">
+          {chat.circle_id ? (
+            <button
+              onClick={() => addTo(chat.circle_id!)}
+              disabled={busy}
+              className="rounded-md bg-emerald-500/90 px-2 py-0.5 text-[11px] font-medium text-neutral-950 hover:bg-emerald-400 disabled:opacity-50"
+            >
+              Add to {chat.circle_name}
+            </button>
+          ) : null}
+          <button
+            onClick={() => setPicking(true)}
+            disabled={busy}
+            className="rounded-md border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
+          >
+            {chat.circle_id ? 'Other…' : 'Add to circle…'}
+          </button>
+        </span>
+      )}
     </div>
   )
 }

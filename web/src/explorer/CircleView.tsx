@@ -593,10 +593,16 @@ export function CircleView({
       {showSettings && (
         <CircleSettings
           circle={circle}
+          circles={circles}
           onClose={() => setShowSettings(false)}
           onChanged={async () => {
             await reload()
             onChanged()
+          }}
+          onMerged={(targetId) => {
+            setShowSettings(false)
+            onChanged()
+            onOpenCircle(targetId)
           }}
         />
       )}

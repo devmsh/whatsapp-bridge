@@ -48,7 +48,7 @@ func (s *Server) handleCircleRecommendations(w http.ResponseWriter, r *http.Requ
 			limit = n
 		}
 	}
-	all, err := reco.New(s.store).Recommend(s.ownPhone())
+	all, uncovered, err := reco.New(s.store).Recommend(s.ownPhone())
 	if err != nil {
 		jsonError(w, 500, err.Error())
 		return
@@ -56,14 +56,119 @@ func (s *Server) handleCircleRecommendations(w http.ResponseWriter, r *http.Requ
 	dismissed := s.loadDismissedRecs()
 	active := []reco.Recommendation{}
 	hidden := []reco.Recommendation{}
+	acts, others := 0, 0
 	for _, rec := range all {
-		if dismissed[rec.ID] {
+		switch {
+		case dismissed[rec.ID]:
 			hidden = append(hidden, rec)
-		} else if len(active) < limit {
+		case rec.Kind == "activity":
+			// Suggestions from real chats come first, with their own cap.
+			// The rest stay one click away in the "uncovered" list.
+			if acts < maxActivityRecs {
+				active = append(active, rec)
+				acts++
+			}
+		case others < limit:
 			active = append(active, rec)
+			others++
 		}
 	}
-	jsonOK(w, map[string]interface{}{"active": active, "hidden": hidden})
+	if uncovered == nil {
+		uncovered = []reco.UncoveredChat{}
+	}
+	jsonOK(w, map[string]interface{}{
+		"active":    active,
+		"hidden":    hidden,
+		"uncovered": map[string]any{"count": len(uncovered), "chats": uncovered},
+	})
+}
+
+// maxActivityRecs caps the activity cards shown at the top.
+const maxActivityRecs = 10
+
+// handleRecApply adds a suggestion's members to a circle the user picked:
+// the suggested one, or any other ("Add to circle…"). A group also brings
+// its people in as contacts, like a manual add. The suggestion is then
+// dismissed, so it does not come back. An activity suggestion is not
+// dismissed: once its chat is in a circle it stops showing by itself, and
+// if the chat is taken out again it may be suggested again.
+// POST /api/v2/circles/recommendations/apply
+// body {"id": "new:sarde", "circle_id": 2, "members": [{"type":"group","ref":"..."}]}
+func (s *Server) handleRecApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ID       string           `json:"id"`
+		CircleID int64            `json:"circle_id"`
+		Members  []reco.RecMember `json:"members"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.CircleID == 0 || len(req.Members) == 0 {
+		jsonError(w, 400, "circle_id and members required")
+		return
+	}
+	if c, err := s.store.GetCircle(req.CircleID); err != nil || c == nil {
+		jsonError(w, 404, "circle not found")
+		return
+	}
+	hidden := s.store.HiddenChatForms()
+	var add []db.NewMember
+	for _, m := range req.Members {
+		if !hidden[m.Ref] {
+			add = append(add, db.NewMember{Type: m.Type, Ref: m.Ref})
+		}
+	}
+	added, err := s.store.AddMembers(req.CircleID, add, s.ownPhone())
+	if err != nil {
+		jsonError(w, 500, err.Error())
+		return
+	}
+	// Hide the suggestion only when something really went in.
+	if added > 0 && req.ID != "" && !strings.HasPrefix(req.ID, "act:") {
+		set := s.loadDismissedRecs()
+		set[req.ID] = true
+		if err := s.saveDismissedRecs(set); err != nil {
+			jsonError(w, 500, err.Error())
+			return
+		}
+	}
+	jsonOK(w, map[string]any{"success": true, "added": added})
+}
+
+// handleCircleMerge merges this circle into another one and deletes it.
+// GET  /api/v2/circles/{id}/merge?into=X  shows what would move (nothing changes)
+// POST /api/v2/circles/{id}/merge         body {"into": X} does it
+func (s *Server) handleCircleMerge(w http.ResponseWriter, r *http.Request, id int64) {
+	var into int64
+	dry := false
+	switch r.Method {
+	case http.MethodGet:
+		dry = true
+		into, _ = strconv.ParseInt(r.URL.Query().Get("into"), 10, 64)
+	case http.MethodPost:
+		var req struct {
+			Into int64 `json:"into"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			jsonError(w, 400, "invalid JSON")
+			return
+		}
+		into = req.Into
+	default:
+		methodNotAllowed(w)
+		return
+	}
+	if into == 0 {
+		jsonError(w, 400, "into required")
+		return
+	}
+	res, err := s.store.MergeCircle(id, into, dry)
+	if err != nil {
+		jsonError(w, 400, err.Error())
+		return
+	}
+	jsonOK(w, res)
 }
 
 // handleRecDismiss / handleRecRestore persist a recommendation's hidden state.
@@ -248,6 +353,8 @@ func (s *Server) handleCircleByID(w http.ResponseWriter, r *http.Request) {
 		s.handleCircleExport(w, r, id)
 	case "digest":
 		s.handleCircleDigest(w, r, id)
+	case "merge":
+		s.handleCircleMerge(w, r, id)
 	default:
 		s.handleCircleEntity(w, r, id)
 	}
@@ -271,6 +378,9 @@ func (s *Server) handleCircleContacts(w http.ResponseWriter, r *http.Request, id
 
 // ownPhone returns the linked account's phone number (without device suffix).
 func (s *Server) ownPhone() string {
+	if s.client == nil {
+		return ""
+	}
 	if wa := s.client.GetWhatsmeowClient(); wa != nil && wa.Store != nil && wa.Store.ID != nil {
 		return wa.Store.ID.User
 	}
