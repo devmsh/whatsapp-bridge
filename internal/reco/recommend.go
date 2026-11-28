@@ -305,7 +305,7 @@ func activeWithin(activity map[string]chatStat, jid string, now, secs int64) boo
 func (e *Engine) keywordRecs(activity map[string]chatStat) []Recommendation {
 	var out []Recommendation
 	now := time.Now().Unix()
-	circles, _ := e.s.ListCircles()
+	circles, _ := e.s.ListActiveCircles()
 	for _, c := range circles {
 		if len(c.Keywords) == 0 {
 			continue
@@ -723,7 +723,7 @@ func (e *Engine) loadCircles() (map[string]bool, map[int64]map[string]bool, map[
 	contactSets := map[int64]map[string]bool{}
 	names := map[int64]string{}
 
-	circles, _ := e.s.ListCircles()
+	circles, _ := e.s.ListActiveCircles()
 	for _, c := range circles {
 		names[c.ID] = c.Name
 		groupSets[c.ID] = map[string]bool{}

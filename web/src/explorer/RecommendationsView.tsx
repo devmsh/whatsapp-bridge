@@ -7,6 +7,7 @@ import {
   type RecsResponse,
   type UncoveredChat,
 } from '../api'
+import { isArchived } from './circles/archive'
 
 // RecommendationsView shows smart suggestions to build circles, each applyable
 // in one click. Hiding a card persists (it won't come back) and the next
@@ -285,7 +286,7 @@ function CirclePicker({
   onPick: (id: number) => void
   onCancel: () => void
 }) {
-  const options = circles.filter((c) => c.id !== exclude)
+  const options = circles.filter((c) => c.id !== exclude && !isArchived(c))
   const [id, setId] = useState<number>(options[0]?.id || 0)
   if (options.length === 0) {
     return <span className="text-xs text-neutral-500">No circles yet.</span>

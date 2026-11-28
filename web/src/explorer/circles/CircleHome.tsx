@@ -28,6 +28,8 @@ import { RemindDraft } from '../RemindDraft'
 import { ChatAvatar } from '../ChatAvatar'
 import { clockTime } from '../format'
 import { KIND_BADGE, MAYBE_BADGE, RED_BADGE, dmFor, isMine, isOpen, isOverdue, personOf, requestedAt, shortDate } from '../taskUtil'
+import { ArchiveBanner } from './ArchiveBanner'
+import { readKept, writeKept } from './archive'
 import { CirclePeople } from './CirclePeople'
 import { CircleSettingsTab, splitNotes } from './CircleSettingsTab'
 import { AddMembers } from './AddMembers'
@@ -94,24 +96,6 @@ function readSubs(id: number): boolean {
 function writeSubs(id: number, on: boolean) {
   try {
     localStorage.setItem(subsKey(id), on ? '1' : '0')
-  } catch {}
-}
-
-// keepKey: "Keep it" on the no-activity banner. It hides the banner for 30
-// days for that circle, then it asks again.
-const keepKey = (id: number) => 'wa.circle-keep.' + id
-const KEEP_FOR = 30 * 86400 * 1000
-function readKept(id: number): boolean {
-  try {
-    const at = Number(localStorage.getItem(keepKey(id)) || 0)
-    return at > 0 && Date.now() - at < KEEP_FOR
-  } catch {
-    return false
-  }
-}
-function writeKept(id: number) {
-  try {
-    localStorage.setItem(keepKey(id), String(Date.now()))
   } catch {}
 }
 
@@ -376,6 +360,12 @@ export function CircleHome({
   const circle = circles.find((c) => c.id === circleId) || home?.circle
   const hasKids = (circle?.child_circles?.length ?? 0) > 0 || (home?.children.length ?? 0) > 0
   const purpose = splitNotes(circle?.notes).purpose
+  // A Restore (the bar here or the Settings tab) marks the circle as kept,
+  // so read it again when the archived state changes.
+  const archivedAt = circle?.archived_at ?? 0
+  useEffect(() => {
+    setStaleHidden(readKept(circleId))
+  }, [archivedAt, circleId])
 
   const acts = useTaskActions(home?.tasks || EMPTY, reload)
   const taskById = useMemo(() => new Map((home?.tasks || []).map((t) => [t.id, t])), [home])
@@ -832,26 +822,20 @@ export function CircleHome({
         </label>
       )}
 
-      {home.stale && !staleHidden && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
-          <span className="min-w-0 flex-1 text-neutral-200">
-            <b>No activity in 30 days.</b> No new messages, tasks or meetings. Keep it, or merge or delete it in Settings.
-          </span>
-          <button
-            onClick={() => {
-              writeKept(circleId)
-              setStaleHidden(true)
-            }}
-            title="We ask again in 30 days"
-            className="rounded-md border border-neutral-700 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-900"
-          >
-            Keep it
-          </button>
-          <button onClick={() => setTab('settings')} className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500">
-            Open settings
-          </button>
-        </div>
-      )}
+      <ArchiveBanner
+        circle={circle}
+        circles={circles}
+        stale={home.stale && !staleHidden}
+        onKeep={() => {
+          writeKept(circleId)
+          setStaleHidden(true)
+        }}
+        onOpenSettings={() => setTab('settings')}
+        onChanged={() => {
+          onCirclesChanged()
+          reload()
+        }}
+      />
 
       {sectionTitle('Needs you', home.needs_you.length)}
       {settleErr && <div className="mb-2 rounded-md bg-red-500/15 px-3 py-1.5 text-xs text-red-500">{settleErr}</div>}

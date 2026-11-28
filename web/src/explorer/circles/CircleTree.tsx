@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type Circle } from '../../api'
 import { buildCircleTree, circlePath, type CircleNode } from '../circleTree'
 import { clockTime } from '../format'
+import { isArchived } from './archive'
 
 // CircleTree is the one circle tree of the app. Every place that lists
 // circles uses it: the Circles page, the Focus switcher, the Tasks sidebar,
@@ -15,6 +16,15 @@ import { clockTime } from '../format'
 // It has a search box, an optional "Recent" section (kept on the server),
 // counts per row, fold/unfold, and the keyboard: ↑ ↓ move, → ← unfold/fold,
 // Enter picks, Esc clears the search and then calls onEscape.
+//
+// Archived circles are left out of every tree. Only the Circles page (the
+// tree with "Recent") shows them, in a folded "Archived (N)" section at the
+// bottom. In pick mode an archived circle that is ticked stays, so it can be
+// unticked.
+//
+// The counts sit in fixed columns at the end of each row (needs you, open
+// tasks, next meeting), so they line up at every depth. A column that no row
+// uses is left out, so the names get the space.
 
 /** Counts on one row. A missing number hides its pill. */
 export interface RowCounts {
@@ -46,6 +56,9 @@ export interface CircleTreeProps {
   only?: Set<number>
   /** Show the "Recent" section (navigate mode). */
   showRecent?: boolean
+  /** Show archived circles in a folded section at the bottom. Default: on
+   *  when showRecent is on (the Circles page), off everywhere else. */
+  showArchived?: boolean
   /** Save a picked circle as recent (when it opens a circle). */
   recordRecent?: boolean
   search?: boolean
@@ -87,6 +100,10 @@ function apiCounts(c: Circle): RowCounts {
   }
 }
 
+function byName(a: Circle, b: Circle) {
+  return a.name.localeCompare(b.name)
+}
+
 // prune keeps a node when it, or something under it, is in `only`.
 function prune(nodes: CircleNode[], only: Set<number>): CircleNode[] {
   const out: CircleNode[] = []
@@ -108,6 +125,7 @@ export function CircleTree({
   counts,
   only,
   showRecent = false,
+  showArchived,
   recordRecent = false,
   search = true,
   autoFocus = false,
@@ -124,6 +142,7 @@ export function CircleTree({
   const [recent, setRecent] = useState<number[]>([])
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [dragging, setDragging] = useState<{ id: number; from: number | null } | null>(null)
+  const [archOpen, setArchOpen] = useState(false)
   const [overKey, setOverKey] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const rowRefs = useRef(new Map<string, HTMLDivElement>())
@@ -149,16 +168,31 @@ export function CircleTree({
     }
   }, [showRecent])
 
-  const byId = useMemo(() => new Map(circles.map((c) => [c.id, c])), [circles])
+  // live: the circles of the tree. archived: the folded section.
+  const withArchived = showArchived ?? (showRecent && mode === 'navigate')
+  const live = useMemo(
+    () => circles.filter((c) => !isArchived(c) || (mode === 'pick' && !!checked?.has(c.id))),
+    [circles, mode, checked],
+  )
+  const archived = useMemo(
+    () => (withArchived ? circles.filter((c) => isArchived(c) && (!only || only.has(c.id))).sort(byName) : []),
+    [circles, withArchived, only],
+  )
+  // Opening an archived circle (by URL) unfolds the section, so its row shows.
+  useEffect(() => {
+    if (selectedId != null && archived.some((c) => c.id === selectedId)) setArchOpen(true)
+  }, [selectedId, archived])
+
+  const byId = useMemo(() => new Map(live.map((c) => [c.id, c])), [live])
   const tree = useMemo(() => {
-    const t = buildCircleTree(circles)
+    const t = buildCircleTree(live)
     return only ? prune(t, only) : t
-  }, [circles, only])
+  }, [live, only])
 
   const needle = q.trim().toLowerCase()
   const rows: Row[] = useMemo(() => {
     if (needle) {
-      return circles
+      return [...live, ...archived]
         .filter((c) => (!only || only.has(c.id)) && c.name.toLowerCase().includes(needle))
         .sort((a, b) => {
           const sa = a.name.toLowerCase().startsWith(needle) ? 0 : 1
@@ -169,7 +203,7 @@ export function CircleTree({
           kind: 'flat' as const,
           key: 'q' + c.id,
           circle: c,
-          sub: circlePath(circles, c.id).join(' › ') || 'Top level',
+          sub: isArchived(c) ? 'Archived' : circlePath(live, c.id).join(' › ') || 'Top level',
         }))
     }
     const out: Row[] = []
@@ -186,10 +220,25 @@ export function CircleTree({
       if (open) n.children.forEach(visit)
     }
     tree.forEach(visit)
+    if (archOpen) for (const c of archived) out.push({ kind: 'flat', key: 'a' + c.id, circle: c })
     return out
-  }, [needle, circles, only, showRecent, mode, recent, byId, tree, collapsed])
+  }, [needle, live, archived, archOpen, only, showRecent, mode, recent, byId, tree, collapsed])
 
-  const recentCount = !needle ? rows.filter((r) => r.kind === 'flat').length : 0
+  const recentCount = !needle ? rows.filter((r) => r.key[0] === 'r').length : 0
+  // Rows before the "Archived" section.
+  const mainCount = needle ? rows.length : rows.length - (archOpen ? archived.length : 0)
+
+  // Which count columns any row uses. The same for every row, so they line up.
+  const cols = useMemo(() => {
+    const on = { needs: false, open: false, next: false }
+    for (const c of live) {
+      const n = counts?.get(c.id) ?? apiCounts(c)
+      if (n.needs) on.needs = true
+      if (n.open) on.open = true
+      if (n.next) on.next = true
+    }
+    return on
+  }, [live, counts])
   const activeIndex = Math.max(
     0,
     rows.findIndex((r) => r.key === activeKey),
@@ -298,33 +347,42 @@ export function CircleTree({
   }
 
   function renderCounts(c: Circle) {
-    const n = counts?.get(c.id) ?? apiCounts(c)
+    // An archived circle is left out of counts: its columns stay empty.
+    const n: RowCounts = isArchived(c) ? {} : counts?.get(c.id) ?? apiCounts(c)
     const parts: string[] = []
     if (n.needs) parts.push(`${n.needs} need you`)
     if (n.open) parts.push(`${n.open} open tasks`)
     if (n.next) parts.push(`next meeting ${n.next}`)
+    const any = cols.needs || cols.open || cols.next
     return {
       text: parts.join(', '),
-      node:
-        parts.length > 0 ? (
-          <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-            {!!n.needs && (
-              <span title={`${n.needs} need you`} className="min-w-[18px] rounded-full bg-red-500/15 px-1.5 text-center text-[11px] font-bold leading-[18px] text-red-400">
-                {n.needs}
-              </span>
-            )}
-            {!!n.open && (
-              <span title={`${n.open} open tasks`} className="min-w-[18px] rounded-full bg-neutral-800 px-1.5 text-center text-[11px] font-bold leading-[18px] text-neutral-300">
-                {n.open}
-              </span>
-            )}
-            {n.next && (
-              <span title="Next meeting" className="px-0.5 text-[11px] text-neutral-400">
-                {n.next}
-              </span>
-            )}
-          </span>
-        ) : null,
+      node: any ? (
+        <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+          {cols.needs && (
+            <span className="flex w-[30px] justify-end">
+              {!!n.needs && (
+                <span title={`${n.needs} need you`} className="min-w-[18px] rounded-full bg-red-500/15 px-1 text-center text-[11px] font-bold leading-[18px] text-red-400">
+                  {n.needs}
+                </span>
+              )}
+            </span>
+          )}
+          {cols.open && (
+            <span className="flex w-[30px] justify-end">
+              {!!n.open && (
+                <span title={`${n.open} open tasks`} className="min-w-[18px] rounded-full bg-neutral-800 px-1 text-center text-[11px] font-bold leading-[18px] text-neutral-300">
+                  {n.open}
+                </span>
+              )}
+            </span>
+          )}
+          {cols.next && (
+            <span title={n.next ? 'Next meeting' : undefined} className="w-[42px] truncate text-end text-[11px] text-neutral-400">
+              {n.next}
+            </span>
+          )}
+        </span>
+      ) : null,
     }
   }
 
@@ -346,7 +404,7 @@ export function CircleTree({
 
     return (
       <div key={r.key}>
-        <div className="group flex items-center">
+        <div className="group relative flex items-center">
           <div
             ref={(el) => {
               if (el) rowRefs.current.set(r.key, el)
@@ -398,7 +456,7 @@ export function CircleTree({
                 ? 'bg-emerald-500/10 ring-2 ring-inset ring-emerald-500'
                 : isOn
                   ? 'bg-neutral-800 font-semibold text-neutral-100'
-                  : 'text-neutral-200 hover:bg-neutral-900') +
+                  : (isArchived(c) ? 'text-neutral-400' : 'text-neutral-200') + ' hover:bg-neutral-900') +
               (off || isBusy ? ' cursor-default opacity-50' : '') +
               (dragging?.id === c.id ? ' opacity-50' : '')
             }
@@ -429,7 +487,7 @@ export function CircleTree({
               </span>
             )}
             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: c.color || '#737373' }} />
-            <span className="min-w-0 flex-1">
+            <span className="min-w-0 flex-1" title={off ? undefined : c.name}>
               <span className="block truncate">
                 <bdi>{c.name}</bdi>
               </span>
@@ -443,7 +501,9 @@ export function CircleTree({
             {cnt.node}
           </div>
           {acts && (
-            <span className="flex shrink-0 items-center gap-0.5 pe-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+            // Over the end of the row, not beside it: the buttons take no
+            // width, so every row has the same room for its name and counts.
+            <span className="pointer-events-none absolute end-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-neutral-900 ps-1 opacity-0 transition group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
               {acts}
             </span>
           )}
@@ -481,14 +541,30 @@ export function CircleTree({
         {!needle && recentCount > 0 && (
           <div className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Recent</div>
         )}
-        {circles.length === 0 ? (
+        {live.length + archived.length === 0 ? (
           <div className="p-4 text-center text-xs text-neutral-500">{emptyText}</div>
         ) : needle && rows.length === 0 ? (
           <div className="p-3 text-center text-xs text-neutral-500">
             No circle called “<bdi>{q.trim()}</bdi>”.
           </div>
         ) : (
-          rows.map(renderRow)
+          <>
+            {rows.slice(0, mainCount).map((r, i) => renderRow(r, i))}
+            {!needle && archived.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setArchOpen((o) => !o)}
+                aria-expanded={archOpen}
+                className="mt-2 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-[11px] font-semibold uppercase tracking-wide text-neutral-500 hover:bg-neutral-900 hover:text-neutral-300"
+              >
+                <span aria-hidden="true" className={'grid h-4 w-4 place-items-center text-[10px] ' + (archOpen ? 'rotate-90' : 'rtl:-scale-x-100')}>
+                  ▶
+                </span>
+                Archived ({archived.length})
+              </button>
+            )}
+            {rows.slice(mainCount).map((r, j) => renderRow(r, mainCount + j))}
+          </>
         )}
         {drag && dragging && dragging.from != null && (
           <div

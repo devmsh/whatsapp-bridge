@@ -11,7 +11,7 @@ import { WallpaperPicker } from './WallpaperPicker'
 import { CirclePickerModal } from './circles/CirclePicker'
 import { CircleFilterPill } from './circles/CircleFilterPill'
 import { useCircleChatMap } from './circles/CircleLinks'
-import { descendantIds } from './circleTree'
+import { scopeIds } from './circleTree'
 
 // ChatList shows the time-ordered list of chats. Search is handled by the
 // global SearchBar in the top bar — there's no per-list filter anymore.
@@ -78,7 +78,7 @@ export function ChatList({
   // person is in several circles) belongs to none, like on the circle home.
   const [circleFilter, setCircleFilter] = useState<number | null>(null)
   const circleScope = useMemo(
-    () => (circleFilter == null ? null : new Set([circleFilter, ...descendantIds(circles, circleFilter)])),
+    () => (circleFilter == null ? null : scopeIds(circles, circleFilter)),
     [circleFilter, circles],
   )
   // Only circles that hold a chat are offered in the filter.

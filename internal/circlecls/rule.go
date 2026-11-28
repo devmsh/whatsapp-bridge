@@ -99,7 +99,8 @@ func Decide(store *db.Store, m *db.CircleModel, t *db.Task) Decision {
 			WHERE member_type = 'group' AND member_ref = ?`, origin); err == nil {
 			for rows.Next() {
 				var id int64
-				if rows.Scan(&id) == nil {
+				// An archived circle takes no new task.
+				if rows.Scan(&id) == nil && !m.Archived(id) {
 					ids = append(ids, id)
 				}
 			}
@@ -139,7 +140,9 @@ func Decide(store *db.Store, m *db.CircleModel, t *db.Task) Decision {
 		ids = person.Computed
 	} else {
 		for id := range m.Circles {
-			ids = append(ids, id)
+			if !m.Archived(id) {
+				ids = append(ids, id)
+			}
 		}
 	}
 	in.Candidates = candidates(m, ids)

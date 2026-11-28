@@ -37,6 +37,9 @@ func NewStore(path string) (*Store, error) {
 	// Errors (e.g. "duplicate column name") are expected and ignored.
 	for _, stmt := range []string{
 		`ALTER TABLE circles ADD COLUMN keywords TEXT NOT NULL DEFAULT ''`,
+		// archived_at: when the user archived the circle (0 = active). An
+		// archived circle keeps its rows; it is only left out of the lists.
+		`ALTER TABLE circles ADD COLUMN archived_at INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE tasks ADD COLUMN review_status TEXT NOT NULL DEFAULT 'accepted'`,
 		`ALTER TABLE tasks ADD COLUMN parent_id INTEGER DEFAULT NULL REFERENCES tasks(id) ON DELETE SET NULL`,
 		// "refined" tracks whether a transcript row went through the LLM

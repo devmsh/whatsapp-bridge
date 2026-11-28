@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Circle, type Meeting, type MeetingChange, type MeetingItem } from '../api'
-import { descendantIds } from './circleTree'
+import { scopeIds } from './circleTree'
 import { CircleFilterPill } from './circles/CircleFilterPill'
 import { CircleChipLink, openCircle } from './circles/CircleLinks'
 
@@ -790,7 +790,7 @@ export function MeetingsView({
   }, [allMeetings])
   const meetings = useMemo(() => {
     if (circleId == null) return allMeetings
-    const scope = new Set([circleId, ...descendantIds(circles, circleId)])
+    const scope = scopeIds(circles, circleId)
     return allMeetings.filter((m) => (m.circles || []).some((c) => scope.has(c.id)))
   }, [allMeetings, circleId, circles])
   // A deleted circle drops the filter.

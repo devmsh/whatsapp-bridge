@@ -58,15 +58,38 @@ export function buildCircleTree(circles: Circle[]): CircleNode[] {
 }
 
 // descendantIds returns every circle under id (not id itself), loop-safe.
+// It follows every stored link, archived circles too, so a loop check sees
+// the links that come back on Restore.
 export function descendantIds(circles: Circle[], id: number): Set<number> {
+  return walkDown(circles, id, false)
+}
+
+// scopeIds is the circle and every circle under it, as the filters and
+// roll-ups count them. Like the server (LoadCircleGraph), it skips any link
+// to or from an archived circle: an archived circle stands alone.
+export function scopeIds(circles: Circle[], id: number): Set<number> {
+  const out = walkDown(circles, id, true)
+  out.add(id)
+  return out
+}
+
+const archived = (c?: Circle) => !!c && (c.archived_at ?? 0) > 0
+
+function walkDown(circles: Circle[], id: number, activeOnly: boolean): Set<number> {
   const byId = new Map(circles.map((c) => [c.id, c]))
   const out = new Set<number>()
-  const stack = [...(byId.get(id)?.child_circles || [])]
+  const kids = (x: number) => {
+    const c = byId.get(x)
+    if (!activeOnly) return c?.child_circles || []
+    if (!c || archived(c)) return []
+    return (c.child_circles || []).filter((k) => byId.has(k) && !archived(byId.get(k)))
+  }
+  const stack = [...kids(id)]
   while (stack.length) {
     const x = stack.pop()!
     if (x === id || out.has(x)) continue
     out.add(x)
-    stack.push(...(byId.get(x)?.child_circles || []))
+    stack.push(...kids(x))
   }
   return out
 }

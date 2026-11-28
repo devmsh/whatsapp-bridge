@@ -78,7 +78,10 @@ func (s *Store) UnassignedPeople(ownPhone string) ([]UnassignedChat, error) {
 	}
 	// A person in the groups of a circle is not unsorted: their DM is fully
 	// in that circle, or shared between circles (computed, never stored).
-	m, err := s.LoadCircleModel()
+	// Archived circles count too: the manual rows and the groups of an
+	// archived circle keep their people out of Unsorted, so its group
+	// people must too.
+	m, err := s.LoadCircleModelWithArchived()
 	if err != nil {
 		return rows, err
 	}

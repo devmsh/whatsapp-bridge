@@ -1,6 +1,7 @@
 package db
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -189,14 +190,28 @@ func (s *Store) CircleHome(id int64, opt HomeOptions) (*CircleHome, error) {
 	if err != nil || c == nil {
 		return nil, err
 	}
-	d, err := s.newHomeData(opt)
+	// LoadCircleModelFor lets an archived circle still claim its own people.
+	cm, err := s.LoadCircleModelFor(id)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.newHomeDataWith(opt, cm)
 	if err != nil {
 		return nil, err
 	}
 	m := d.m
 
 	h := &CircleHome{Circle: c, Subs: opt.Subs, Breadcrumb: []HomeRef{}, Children: []HomeChild{}}
-	for _, pid := range m.Path(id) {
+	path := m.Path(id)
+	if m.Archived(id) {
+		// The graph drops an archived circle's links, so the path is built
+		// from the parent it still has in the table.
+		path = []int64{id}
+		if ps := s.parentCircles(id); len(ps) > 0 {
+			path = append(m.Path(slices.Min(ps)), id)
+		}
+	}
+	for _, pid := range path {
 		pc := m.Circles[pid]
 		h.Breadcrumb = append(h.Breadcrumb, HomeRef{ID: pid, Name: pc.Name, Color: pc.Color})
 	}
@@ -228,6 +243,11 @@ func (s *Store) newHomeData(opt HomeOptions) (*homeData, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.newHomeDataWith(opt, m)
+}
+
+// newHomeDataWith is newHomeData with a circle model the caller loaded.
+func (s *Store) newHomeDataWith(opt HomeOptions, m *CircleModel) (*homeData, error) {
 	d := &homeData{s: s, m: m, opt: opt, now: opt.Now, meetings: map[int64][]HomeMeeting{},
 		chats: map[string]Chat{}, deleted: map[string]bool{}, names: map[string]string{},
 		lastIn: map[string]bool{}, mentions: map[string]int{}}

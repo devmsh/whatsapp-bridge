@@ -324,7 +324,7 @@ func (s *Server) handleCircleForMember(w http.ResponseWriter, r *http.Request) {
 
 // handleCircleByID handles /api/v2/circles/{id} and sub-paths {id}/members,
 // {id}/chats, {id}/contacts, {id}/suggestions, {id}/extract, {id}/export,
-// {id}/digest, {id}/merge, {id}/home.
+// {id}/digest, {id}/merge, {id}/home, {id}/archive, {id}/unarchive.
 func (s *Server) handleCircleByID(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v2/circles/")
 	parts := strings.SplitN(path, "/", 2)
@@ -357,6 +357,10 @@ func (s *Server) handleCircleByID(w http.ResponseWriter, r *http.Request) {
 		s.handleCircleMerge(w, r, id)
 	case "home":
 		s.handleCircleHome(w, r, id)
+	case "archive":
+		s.handleCircleArchive(w, r, id, true)
+	case "unarchive":
+		s.handleCircleArchive(w, r, id, false)
 	default:
 		s.handleCircleEntity(w, r, id)
 	}
