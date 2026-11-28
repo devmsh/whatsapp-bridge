@@ -7,6 +7,10 @@
 //	go run ./cmd/recheck-completions -ask         ask the model, close nothing
 //	go run ./cmd/recheck-completions -ask -apply  ask the model and close tasks
 //
+// A completion the model is not sure of (confidence 0.5 to 0.8) closes
+// nothing: it is listed as "maybe", and -apply saves it as a "Maybe done"
+// mark the user settles with one click.
+//
 // The model is the Claude sidecar (agent/extract-chunk.mjs), with the
 // subscription login, like the bridge's Claude engine.
 package main
@@ -72,7 +76,7 @@ func main() {
 	}
 	d := extract.Deps{Store: st, Extractor: ex, Loc: loc, DryRun: !*apply}
 
-	totalChunks, totalAsked, totalClosed, totalErrors := 0, 0, 0, 0
+	totalChunks, totalAsked, totalClosed, totalErrors, totalMaybe := 0, 0, 0, 0, 0
 	for _, chat := range chats {
 		res, err := extract.RecheckCompletions(context.Background(), d, chat, *maxChunks)
 		if err != nil {
@@ -84,7 +88,8 @@ func main() {
 		}
 		totalChunks += res.Chunks
 		totalAsked += res.Asked
-		fmt.Printf("%s: %d open, %d chunks, %d asked, %d done\n", chat, res.Open, res.Chunks, res.Asked, len(res.Completions))
+		fmt.Printf("%s: %d open, %d chunks, %d asked, %d done, %d maybe\n", chat, res.Open, res.Chunks, res.Asked,
+			len(res.Completions), len(res.MaybeDone))
 		if res.Errors > 0 {
 			totalErrors += res.Errors
 			fmt.Printf("   %d model call(s) failed, last: %s\n", res.Errors, oneLine(res.LastError))
@@ -99,12 +104,19 @@ func main() {
 					oneLine(title), oneLine(c.Evidence))
 			}
 		}
+		for _, c := range res.MaybeDone {
+			totalMaybe++
+			var title string
+			st.DB.QueryRow(`SELECT title FROM tasks WHERE id = ?`, c.TaskID).Scan(&title)
+			fmt.Printf("   maybe task %d %q (%.2f) <- %s %q\n", c.TaskID, title, c.Confidence,
+				strings.TrimPrefix(c.EvidenceID, "#"), oneLine(c.Evidence))
+		}
 	}
 	verb := "would close"
 	if *apply {
 		verb = "closed"
 	}
-	fmt.Printf("\n%d chats, %d chunks, %d model calls (%d failed), %s %d task(s)\n", len(chats), totalChunks, totalAsked, totalErrors, verb, totalClosed)
+	fmt.Printf("\n%d chats, %d chunks, %d model calls (%d failed), %s %d task(s), %d maybe done\n", len(chats), totalChunks, totalAsked, totalErrors, verb, totalClosed, totalMaybe)
 }
 
 // candidateChats are every chat that may hold news about an open task.

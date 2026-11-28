@@ -216,6 +216,7 @@ func (s *Store) enrichTasks(ts []Task) {
 			chats[t.OriginChatJID] = t.ChatName
 		}
 	}
+	s.attachMaybeDone(ts)
 }
 
 // TaskCounts are the numbers on the Tasks sidebar.
@@ -227,6 +228,9 @@ type TaskCounts struct {
 	NotATask   int `json:"not_a_task"`
 	Overdue    int `json:"overdue"`
 	DueSoon    int `json:"due_soon"`
+	// MaybeDone counts open tasks with proof waiting for a yes or no. The
+	// API fills it (CountMaybeDone), with the private-mode rule.
+	MaybeDone int `json:"maybe_done"`
 }
 
 // CountTasks counts tasks for the sidebar. Open means status is not done or
@@ -302,7 +306,8 @@ func (s *Store) HiddenChatForms() map[string]bool {
 }
 
 // TasksTouchingChats returns the ids of tasks made in, or with a linked
-// message in, any of the chats (exact forms; see HiddenChatForms).
+// message or a suggestion in, any of the chats (exact forms; see
+// HiddenChatForms).
 func (s *Store) TasksTouchingChats(chats map[string]bool) map[int64]bool {
 	out := map[int64]bool{}
 	if len(chats) == 0 {
@@ -314,8 +319,9 @@ func (s *Store) TasksTouchingChats(chats map[string]bool) map[int64]bool {
 	}
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
 	rows, err := s.DB.Query(`SELECT id FROM tasks WHERE origin_chat_jid IN (`+ph+`)
-		UNION SELECT task_id FROM task_messages WHERE chat_jid IN (`+ph+`)`,
-		append(args, args...)...)
+		UNION SELECT task_id FROM task_messages WHERE chat_jid IN (`+ph+`)
+		UNION SELECT task_id FROM task_suggestions WHERE chat_jid IN (`+ph+`)`,
+		append(append(args, args...), args...)...)
 	if err != nil {
 		return out
 	}

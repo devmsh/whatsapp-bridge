@@ -5,12 +5,22 @@ import { isOpen, RED_BADGE, type TaskViewName, type TasksSelection } from './tas
 export type { TasksSelection } from './taskUtil'
 
 // The lists, in sidebar order. Overdue has a red count. Done and Not a task
-// show no count.
-const LISTS: { view: TaskViewName; label: string; short: string; dot: string; count?: keyof TaskCounts; red?: boolean }[] = [
+// show no count. Maybe done shows only when it has tasks (or is open).
+type ListDef = {
+  view: TaskViewName
+  label: string
+  short: string
+  dot: string
+  count?: keyof TaskCounts
+  red?: boolean
+  onlyWhenSome?: boolean
+}
+const LISTS: ListDef[] = [
   { view: 'on_me', label: 'On me', short: 'On me', dot: '#00a884', count: 'on_me' },
   { view: 'asked_by_me', label: 'Asked by me', short: 'Asked by me', dot: '#6366f1', count: 'asked_by_me' },
   { view: 'team_client', label: 'Team (clients)', short: 'Team', dot: '#d97706', count: 'team_client' },
   { view: 'overdue', label: 'Overdue', short: 'Overdue', dot: '#ef4444', count: 'overdue', red: true },
+  { view: 'maybe_done', label: 'Maybe done', short: 'Maybe done', dot: '#0ea5e9', count: 'maybe_done', onlyWhenSome: true },
   { view: 'done', label: 'Done', short: 'Done', dot: 'var(--color-neutral-600)' },
   { view: 'rejected', label: 'Not a task', short: 'Not a task', dot: 'var(--color-neutral-600)' },
 ]
@@ -25,6 +35,17 @@ export function useCircleCounts(tasks: Task[]) {
     }
     return m
   }, [tasks])
+}
+
+// shownLists leaves out a list that shows only when it has tasks, unless it
+// is the open one (so it does not vanish under you after the last click).
+function shownLists(counts: TaskCounts | null, selected: TasksSelection): ListDef[] {
+  return LISTS.filter(
+    (l) =>
+      !l.onlyWhenSome ||
+      (l.count && counts && counts[l.count] > 0) ||
+      (selected.kind === 'view' && selected.view === l.view),
+  )
 }
 
 const same = (a: TasksSelection, b: TasksSelection) =>
@@ -51,9 +72,9 @@ export function TasksSidebar({
     .sort((a, b) => b.n - a.n)
   return (
     <nav aria-label="Task lists" className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
-      {LISTS.map((l, i) => (
+      {shownLists(counts, selected).map((l) => (
         <div key={l.view}>
-          {i === 4 && <div className="mx-3 my-1.5 h-px bg-neutral-800" />}
+          {l.view === 'done' && <div className="mx-3 my-1.5 h-px bg-neutral-800" />}
           <Row
             label={l.label}
             dot={l.dot}
@@ -158,7 +179,7 @@ export function TaskChips({
   }
   return (
     <div role="toolbar" aria-label="Task lists" className="flex gap-1.5 overflow-x-auto border-b border-neutral-800 px-3 py-2 [scrollbar-width:none]">
-      {LISTS.map((l) => chip(l.view, l.short, l.count && counts ? counts[l.count] : 0, { kind: 'view', view: l.view }))}
+      {shownLists(counts, selected).map((l) => chip(l.view, l.short, l.count && counts ? counts[l.count] : 0, { kind: 'view', view: l.view }))}
       {circles
         .filter((c) => (byCircle.get(c.id) || 0) > 0)
         .map((c) => chip('c' + c.id, c.name, 0, { kind: 'circle', id: c.id }))}

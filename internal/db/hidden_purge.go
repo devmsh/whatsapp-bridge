@@ -29,6 +29,7 @@ var purgeTables = []struct{ table, col string }{
 	{"dismissed_mentions", "chat_jid"},
 	{"meeting_messages", "chat_jid"},
 	{"task_messages", "chat_jid"},
+	{"task_suggestions", "chat_jid"},
 	{"chat_extraction_state", "chat_jid"},
 	{"meeting_scan_state", "chat_jid"},
 	{"extraction_calls", "chat_jid"},

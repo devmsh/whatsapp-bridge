@@ -3,7 +3,7 @@ import type { Chat, Contact, Me, Task, TaskMessageLink } from '../api'
 // Small shared helpers for the Tasks page, the task detail and the chat
 // tasks panel. Plain functions, no React.
 
-export type TaskViewName = 'on_me' | 'asked_by_me' | 'team_client' | 'overdue' | 'done' | 'rejected'
+export type TaskViewName = 'on_me' | 'asked_by_me' | 'team_client' | 'overdue' | 'maybe_done' | 'done' | 'rejected'
 export type TasksSelection = { kind: 'view'; view: TaskViewName } | { kind: 'circle'; id: number }
 export type GroupBy = 'date' | 'person' | 'chat' | 'circle'
 export type SortDir = 'newest' | 'oldest'
@@ -33,6 +33,12 @@ export const VIEW_TEXT: Record<TaskViewName, { title: string; hint: string; empt
     empty: 'Nothing is late.',
     emptyHint: 'Tasks with a past due date show up here.',
   },
+  maybe_done: {
+    title: 'Maybe done',
+    hint: 'The chat may say these are finished. Say yes or no.',
+    empty: 'Nothing to check.',
+    emptyHint: 'When a chat may show a task is finished, it waits here for you.',
+  },
   done: { title: 'Done', hint: 'Finished tasks.', empty: 'Nothing done yet.', emptyHint: 'Tasks you finish move here.' },
   rejected: {
     title: 'Not a task',
@@ -57,6 +63,7 @@ export function selKey(sel: TasksSelection): string {
 export const isOpen = (t: Task) => t.status === 'open' || t.status === 'in_progress'
 export const now = () => Math.floor(Date.now() / 1000)
 export const isOverdue = (t: Task) => isOpen(t) && t.due_at > 0 && t.due_at < now()
+export const isMaybeDone = (t: Task) => isOpen(t) && !!t.maybe_done
 export const requestedAt = (t: Task) => t.requested_at || t.created_at || 0
 // "New": made in the last 24 hours, asked in the last 2 days, and not acted
 // on yet. The ask date matters too: a rescan re-makes old tasks, and those
@@ -77,6 +84,8 @@ export function matchesView(t: Task, sel: TasksSelection): boolean {
       return t.status === 'done'
     case 'overdue':
       return isOverdue(t)
+    case 'maybe_done':
+      return isMaybeDone(t)
     default:
       return isOpen(t) && t.kind === sel.view
   }
@@ -103,6 +112,7 @@ export const KIND_BADGE: Record<string, string> = {
   asked_by_me: 'bg-[rgba(99,102,241,.15)] text-[#4338ca] [[data-theme=dark]_&]:text-[#a5b4fc]',
   team_client: 'bg-[rgba(245,158,11,.16)] text-[#92400e] [[data-theme=dark]_&]:text-[#fcd34d]',
 }
+export const MAYBE_BADGE = 'bg-[rgba(14,165,233,.14)] text-[#0369a1] [[data-theme=dark]_&]:text-[#7dd3fc]'
 export const RED_TEXT = 'text-[#b91c1c] [[data-theme=dark]_&]:text-[#fca5a5]'
 export const RED_BADGE = 'bg-[rgba(239,68,68,.13)] text-[#b91c1c] [[data-theme=dark]_&]:text-[#fca5a5]'
 

@@ -2,6 +2,7 @@ import type { Me, Task } from '../api'
 import {
   KIND_BADGE,
   KIND_LABEL,
+  MAYBE_BADGE,
   RED_TEXT,
   avatarColor,
   dueText,
@@ -170,6 +171,14 @@ export function TaskRow({
             >
               {t.title}
             </div>
+            {!done && t.maybe_done && (
+              <span
+                title="The chat may say this is finished. Open the task to say yes or no."
+                className={'mt-px shrink-0 whitespace-nowrap rounded-full px-[7px] py-0.5 text-[10.5px] font-semibold ' + MAYBE_BADGE}
+              >
+                Maybe done
+              </span>
+            )}
             {badge && KIND_LABEL[t.kind] && (
               <span className={'mt-px shrink-0 whitespace-nowrap rounded-full px-[7px] py-0.5 text-[10.5px] font-semibold ' + KIND_BADGE[t.kind]}>
                 {KIND_LABEL[t.kind]}

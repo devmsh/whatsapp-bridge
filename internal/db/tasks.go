@@ -62,6 +62,9 @@ type Task struct {
 	RequesterName string   `json:"requester_name"`
 	ChatName      string   `json:"chat_name"`
 	Items         []string `json:"items"`
+	// MaybeDone is proof the task may be finished, waiting for a yes or no
+	// (see task_suggestions.go). nil when there is none.
+	MaybeDone *MaybeDone `json:"maybe_done"`
 }
 
 // TaskMessageLink is a linked message, enriched with its content for display.
