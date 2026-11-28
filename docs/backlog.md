@@ -3,6 +3,13 @@
 Ideas we decided not to do now. Top = most valuable next. One idea = one
 block. When an idea is done or dropped, delete its block.
 
+## Files with an unclear name but no text inside
+Why: the file reader (2026-11-28) reads only the text layer. A scanned PDF has none, so it gets a 'skipped' row ("no text inside"). Old Excel `.xls` and `.zip` have no local reader. Some Arabic PDFs come out partly broken (bad font maps). Idea: render page 1 with `sips` to a JPEG and send it to the image describer (Haiku) when the text is empty or mostly broken.
+Where: `readDocument` in `internal/api/media_worker.go`, `internal/doctext/doctext.go`.
+Size: S
+Added: 2026-11-28
+Depends on: nothing
+
 ## Tasks UX: small gaps after the revamp
 Why: the new Tasks screen (2026-11-28) works, but: an item links to its message only when the number of evidence messages equals the number of items (no item → message_id field); "Asked by" cannot be changed (no API field); the Go endpoint `POST /api/v2/tasks/cluster` and its code are unused now; item ticks are stored as "- [x]" lines in the description.
 Where: `internal/db/tasks.go`, `internal/api/handler_tasks.go`, `internal/api/handler_clustering.go`, `web/src/explorer/TaskView.tsx`.

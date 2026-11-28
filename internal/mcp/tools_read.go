@@ -288,7 +288,7 @@ func (s *Server) handleReadMessages(ctx context.Context, req mcp.CallToolRequest
 	// the extraction agent reads them naturally with the rest of the chat.
 	refs := make([]mediaRef, 0, len(messages))
 	for _, m := range messages {
-		if m.MediaType == "voice_note" || m.MediaType == "audio" || m.MediaType == "image" {
+		if m.MediaType == "voice_note" || m.MediaType == "audio" || m.MediaType == "image" || m.MediaType == "document" {
 			refs = append(refs, mediaRef{ChatJID: m.ChatJID, MessageID: m.ID})
 		}
 	}
@@ -699,7 +699,7 @@ func (s *Server) handleScan(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	// agent sees their content instead of an empty string.
 	refs := make([]mediaRef, 0, len(messages))
 	for _, m := range messages {
-		if m.MediaType == "voice_note" || m.MediaType == "audio" || m.MediaType == "image" {
+		if m.MediaType == "voice_note" || m.MediaType == "audio" || m.MediaType == "image" || m.MediaType == "document" {
 			refs = append(refs, mediaRef{ChatJID: m.ChatJID, MessageID: m.MessageID})
 		}
 	}
@@ -953,7 +953,7 @@ func (s *Server) handleSearchMessages(ctx context.Context, req mcp.CallToolReque
 	// Enrich content with AI-derived transcript / description.
 	refs := make([]mediaRef, 0, len(results))
 	for _, r := range results {
-		if r.MediaType == "voice_note" || r.MediaType == "audio" || r.MediaType == "image" {
+		if r.MediaType == "voice_note" || r.MediaType == "audio" || r.MediaType == "image" || r.MediaType == "document" {
 			refs = append(refs, mediaRef{ChatJID: r.ChatJID, MessageID: r.ID})
 		}
 	}

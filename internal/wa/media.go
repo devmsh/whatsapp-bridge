@@ -79,12 +79,7 @@ func DownloadMedia(wa *whatsmeow.Client, msg *waE2E.Message, msgID, baseDir stri
 		return nil
 	}
 
-	ext := extensionFromMime(desc.mime)
-	if desc.filename != "" {
-		if idx := strings.LastIndex(desc.filename, "."); idx >= 0 {
-			ext = desc.filename[idx:]
-		}
-	}
+	ext := fileExtension(desc.filename, extensionFromMime(desc.mime))
 	filePath := filepath.Join(dir, msgID+ext)
 
 	// Idempotent: skip if already downloaded
@@ -267,4 +262,25 @@ func ContentFromMedia(info *MediaInfo) string {
 		display = info.Type
 	}
 	return fmt.Sprintf("[%s:%s]", info.Type, display)
+}
+
+// fileExtension takes the extension from the sender's file name, but only
+// when it is safe: letters and digits, at most 8 of them. The name comes from
+// another phone, so "a./../../.env" must never become part of a path.
+// Anything else falls back to the extension from the mime type.
+func fileExtension(filename, fallback string) string {
+	idx := strings.LastIndex(filename, ".")
+	if idx < 0 {
+		return fallback
+	}
+	ext := filename[idx+1:]
+	if ext == "" || len(ext) > 8 {
+		return fallback
+	}
+	for _, r := range ext {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return fallback
+		}
+	}
+	return "." + ext
 }

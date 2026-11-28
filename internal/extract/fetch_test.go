@@ -229,3 +229,34 @@ func TestNameResolverPrefersRealNumbers(t *testing.T) {
 			"phone server is a sync artefact, not somebody's contact", got)
 	}
 }
+
+// A file with an unclear name shows the text read from inside it, right after
+// its "[document:<name>]" marker, so a task proved done by a receipt can close.
+func TestFetchLinesShowsDocText(t *testing.T) {
+	st := newStore(t)
+	chat := "team@g.us"
+	if err := st.StoreMessage(&db.Message{
+		ID: "D1", ChatJID: chat, Sender: "966500000002@s.whatsapp.net",
+		MediaType: "document", MediaFilename: "Receipt.pdf",
+		Content: "[document:Receipt.pdf]", Timestamp: 1000,
+	}); err != nil {
+		t.Fatalf("StoreMessage: %v", err)
+	}
+	if err := st.UpsertMU(&db.MediaUnderstanding{
+		ChatJID: chat, MessageID: "D1", Kind: db.MUDocText,
+		Content: "Bank transfer 1,250 SAR to Balance", Status: db.MUOK,
+	}); err != nil {
+		t.Fatalf("UpsertMU: %v", err)
+	}
+	lines, err := extract.FetchLines(st, chat, 0, 2000)
+	if err != nil {
+		t.Fatalf("FetchLines: %v", err)
+	}
+	if len(lines) != 1 {
+		t.Fatalf("lines = %d, want 1", len(lines))
+	}
+	want := "[document:Receipt.pdf] Bank transfer 1,250 SAR to Balance"
+	if lines[0].Text != want {
+		t.Errorf("text = %q, want %q", lines[0].Text, want)
+	}
+}

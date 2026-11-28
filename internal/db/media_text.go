@@ -14,6 +14,7 @@ import (
 type EnrichedMedia struct {
 	Transcript  string
 	Description string
+	DocText     string // text read from a file whose name says too little
 }
 
 // MediaRef is (chat, message) — deliberately tiny so callers can build the
@@ -63,10 +64,12 @@ func LoadMediaUnderstandingDB(conn *sql.DB, refs []MediaRef) map[string]Enriched
 			key := chat + "|" + id
 			em := out[key]
 			switch kind {
-			case "transcript":
+			case MUTranscript:
 				em.Transcript = content
-			case "description":
+			case MUDescription:
 				em.Description = content
+			case MUDocText:
+				em.DocText = content
 			}
 			out[key] = em
 		}
@@ -78,7 +81,9 @@ func LoadMediaUnderstandingDB(conn *sql.DB, refs []MediaRef) map[string]Enriched
 // MergeAIText returns what a reader should see as a message's content:
 //
 //   - voice note / audio: the transcript, marked, after any typed text
-//   - image:              the description, marked, unless there is a caption
+//   - image:              the description, marked, after any caption
+//   - document:           the text read from the file, after the
+//     "[document:<name>]" marker (or after the caption)
 //   - anything else:      untouched
 //
 // The marker matters. It keeps AI text distinguishable from what a human
@@ -99,6 +104,18 @@ func MergeAIText(content, mediaType string, em EnrichedMedia) string {
 				return content + "\n[image] " + em.Description
 			}
 			return "[image] " + em.Description
+		}
+	case "document":
+		if em.DocText != "" {
+			if content == "" {
+				return "[document] " + em.DocText
+			}
+			// The sync stores "[document:<name>]" as the content of a file
+			// with no caption, so the text simply follows the marker.
+			if strings.HasPrefix(content, "[document:") && !strings.Contains(content, "\n") {
+				return content + " " + em.DocText
+			}
+			return content + "\n[document text] " + em.DocText
 		}
 	}
 	return content

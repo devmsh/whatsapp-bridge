@@ -9,10 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"whatsapp-bridge-v2/internal/db"
+	"whatsapp-bridge-v2/internal/doctext"
+	"whatsapp-bridge-v2/internal/mediadesc"
+	mdadapters "whatsapp-bridge-v2/internal/mediadesc/adapters"
 )
 
 // small helpers used only by this file
@@ -29,9 +33,10 @@ func snippet(s string, n int) string {
 }
 
 // MediaUnderstandingManager runs background workers that transcribe voice notes
-// (whisper-cli, local) and describe images (Codex vision). Voice-note
-// transcripts are also cleaned up by a Codex refine pass. Each kind is gated
-// behind a per-kind toggle.
+// (whisper-cli, local), describe images (Claude Haiku by default, see
+// imageDescriber) and read the text of files whose names say too little
+// (local tools, no AI). Voice-note transcripts are also cleaned up by a Codex
+// refine pass. Each kind is gated behind a per-kind toggle.
 type MediaUnderstandingManager struct {
 	s *Server
 
@@ -43,6 +48,24 @@ type MediaUnderstandingManager struct {
 const (
 	audioEnabledKey = "media_audio_enabled"
 	imageEnabledKey = "media_image_enabled"
+	docEnabledKey   = "media_doc_enabled"
+
+	// imageEngineKey picks the image describer: "claude" (default) or
+	// "codex". imageModelKey is the model for it; for Claude the default is
+	// "haiku", the cheapest one.
+	imageEngineKey = "media_image_engine"
+	imageModelKey  = "media_image_model"
+
+	// mediaSinceKey is the oldest message time (unix) the image and file
+	// workers look at. Not set: the last mediaDefaultWindow only, so turning
+	// a worker on does not walk the whole history. A backfill sets it.
+	mediaSinceKey      = "media_since"
+	mediaDefaultWindow = 48 * time.Hour
+	maxBackfillDays    = 60
+
+	// skipImagesOff marks a picture sent as a file that was skipped because
+	// images were off. Turning images on deletes these rows so they run.
+	skipImagesOff = "image descriptions are off"
 )
 
 // mediaUnderstandingEnabled is the master switch for the AI media-understanding
@@ -66,9 +89,10 @@ func (m *MediaUnderstandingManager) Start() {
 		fmt.Println("media-understanding: disabled (rate-limit guard) — voice + image AI workers not started")
 		return
 	}
-	go m.workerLoop("audio", 2) // 2 parallel whisper transcribes (local CPU)
-	go m.workerLoop("image", 2) // 2 parallel Codex image descriptions
-	go m.refineBackfillLoop()   // re-refine old raw transcripts in the background
+	go m.workerLoop("audio", 2)    // 2 parallel whisper transcribes (local CPU)
+	go m.workerLoop("image", 2)    // 2 parallel image descriptions (model calls)
+	go m.workerLoop("document", 2) // 2 parallel local file reads
+	go m.refineBackfillLoop()      // re-refine old raw transcripts in the background
 }
 
 // refineBackfillLoop continuously walks transcript rows whose `refined` flag
@@ -184,15 +208,21 @@ func (m *MediaUnderstandingManager) processRefineBatch(batch []db.RefineTarget) 
 	wg.Wait()
 }
 
+func enabledKeyFor(kind string) string {
+	switch kind {
+	case "image":
+		return imageEnabledKey
+	case "document":
+		return docEnabledKey
+	}
+	return audioEnabledKey
+}
+
 func (m *MediaUnderstandingManager) enabledFor(kind string) bool {
 	if !mediaUnderstandingEnabled {
 		return false
 	}
-	key := audioEnabledKey
-	if kind == "image" {
-		key = imageEnabledKey
-	}
-	v, _, _ := m.s.store.GetSyncState(key)
+	v, _, _ := m.s.store.GetSyncState(enabledKeyFor(kind))
 	// Default ON when never toggled: only an explicit "0" from the UI disables.
 	return v != "0"
 }
@@ -201,15 +231,61 @@ func (m *MediaUnderstandingManager) setEnabled(kind string, enabled bool) {
 	if !mediaUnderstandingEnabled {
 		return // feature parked behind the rate-limit guard; ignore toggle writes
 	}
-	key := audioEnabledKey
-	if kind == "image" {
-		key = imageEnabledKey
+	if kind == "image" && enabled {
+		// Pictures sent as files were skipped while images were off. Let
+		// the file worker pick them again.
+		m.s.store.DB.Exec(`DELETE FROM media_understanding
+			WHERE kind = ? AND status = ? AND error = ?`,
+			db.MUDocText, db.MUSkipped, skipImagesOff)
 	}
 	val := "0"
 	if enabled {
 		val = "1"
 	}
-	m.s.store.PutSyncState(key, val)
+	m.s.store.PutSyncState(enabledKeyFor(kind), val)
+}
+
+// since is the oldest message time the image and file workers look at.
+func (m *MediaUnderstandingManager) since() int64 {
+	if v, _, _ := m.s.store.GetSyncState(mediaSinceKey); v != "" {
+		var ts int64
+		if _, err := fmt.Sscan(v, &ts); err == nil && ts > 0 {
+			return ts
+		}
+	}
+	return time.Now().Add(-mediaDefaultWindow).Unix()
+}
+
+// startBackfill opens the window to the last `days` days and turns on the
+// image and file workers. The normal worker queue does the work, newest
+// first, 2 at a time per kind.
+func (m *MediaUnderstandingManager) startBackfill(days int) int64 {
+	if days > maxBackfillDays {
+		days = maxBackfillDays
+	}
+	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
+	m.s.store.PutSyncState(mediaSinceKey, fmt.Sprint(since))
+	m.setEnabled("image", true)
+	m.setEnabled("document", true)
+	return since
+}
+
+// imageDescriber builds the engine named in settings. Default: Claude Haiku
+// through the Agent SDK on the Claude subscription.
+func (m *MediaUnderstandingManager) imageDescriber() mediadesc.Describer {
+	engine, _, _ := m.s.store.GetSyncState(imageEngineKey)
+	model, _, _ := m.s.store.GetSyncState(imageModelKey)
+	if engine == "codex" {
+		return mdadapters.NewCodex(func(_ context.Context, prompt string, paths ...string) (string, error) {
+			return codexExec("describe", 2*time.Minute, prompt, paths...)
+		}, envOr("CODEX_MODEL", model))
+	}
+	if model == "" {
+		model = "haiku"
+	}
+	return mdadapters.NewClaude(func(ctx context.Context, stdin, script string) (string, error) {
+		return m.s.runAgentTracked(ctx, 2*time.Minute, stdin, nil, script)
+	}, model)
 }
 
 func (m *MediaUnderstandingManager) audioAvailable() bool { return m.audioBin != "" }
@@ -235,19 +311,29 @@ func (m *MediaUnderstandingManager) workerLoop(kind string, parallel int) {
 
 func (m *MediaUnderstandingManager) drain(kind string, parallel int) {
 	for {
-		batch := m.s.store.PendingMedia(kind, parallel*3)
+		q := db.PendingMediaQuery{Kind: kind, Limit: parallel * 3}
+		if kind != "audio" {
+			// Images and files: only the time window, and never a chat the
+			// AI must leave alone (hidden, archived, deleted).
+			q.Since = m.since()
+			q.Exclude = m.s.store.AIExcludedJIDsWithTwins()
+		}
+		batch := m.s.store.PendingMediaFor(q)
 		if len(batch) == 0 {
 			return
 		}
 		// Run `parallel` workers over this batch.
 		ch := make(chan db.PendingMediaMessage)
 		var wg sync.WaitGroup
+		var failed atomic.Bool
 		for i := 0; i < parallel; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				for p := range ch {
-					m.processOne(p)
+					if err := m.processOne(p); err != nil {
+						failed.Store(true)
+					}
 				}
 			}()
 		}
@@ -256,15 +342,23 @@ func (m *MediaUnderstandingManager) drain(kind string, parallel int) {
 		}
 		close(ch)
 		wg.Wait()
+		if failed.Load() {
+			// A result could not be saved. Picking the same rows again now
+			// would repeat the model calls, so wait for the next tick.
+			fmt.Println("media-understanding: could not save a result; pausing", kind)
+			return
+		}
 	}
 }
 
-func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
+// processOne handles one queued message. The error is only a failed save of
+// the result; a failed model call or file read is stored as an 'error' row.
+func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) error {
 	key := p.MediaType + ":" + p.ChatJID + ":" + p.MessageID
 	m.mu.Lock()
 	if m.running[key] {
 		m.mu.Unlock()
-		return
+		return nil
 	}
 	m.running[key] = true
 	m.mu.Unlock()
@@ -274,10 +368,13 @@ func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
 		m.mu.Unlock()
 	}()
 
-	cwd, _ := filepath.Abs(".")
-	path := p.MediaPath
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(cwd, path)
+	path, err := safeMediaPath(m.mediaRoot(), p.MediaPath)
+	if err != nil {
+		// Never read a file outside the media folders, whatever the row says.
+		kind := map[string]string{"audio": db.MUTranscript, "image": db.MUDescription,
+			"document": db.MUDocText}[p.MediaType]
+		return m.s.store.UpsertMU(&db.MediaUnderstanding{ChatJID: p.ChatJID, MessageID: p.MessageID,
+			Kind: kind, Status: db.MUSkipped, Error: err.Error()})
 	}
 
 	switch p.MediaType {
@@ -320,10 +417,10 @@ func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
 				}
 			}
 		}
-		m.s.store.UpsertMU(muRow)
+		return m.s.store.UpsertMU(muRow)
 
 	case "image":
-		desc, err := m.describeImage(path)
+		desc, err := m.describeImage(path, p.Mime)
 		muRow := &db.MediaUnderstanding{
 			ChatJID: p.ChatJID, MessageID: p.MessageID, Kind: db.MUDescription,
 		}
@@ -336,8 +433,100 @@ func (m *MediaUnderstandingManager) processOne(p db.PendingMediaMessage) {
 			muRow.Status = db.MUOK
 			muRow.Content = strings.TrimSpace(desc)
 		}
-		m.s.store.UpsertMU(muRow)
+		return m.s.store.UpsertMU(muRow)
+
+	case "document":
+		return m.s.store.UpsertMU(m.readDocument(p, path))
 	}
+	return nil
+}
+
+// mediaSubdirs are the only folders the workers may read from, under the
+// media root (config MediaDir, "store" by default).
+var mediaSubdirs = []string{"images", "audio", "documents"}
+
+func (m *MediaUnderstandingManager) mediaRoot() string {
+	if m.s.mediaDir != "" {
+		return m.s.mediaDir
+	}
+	if m.s.cfg != nil && m.s.cfg.MediaDir != "" {
+		return m.s.cfg.MediaDir
+	}
+	return "store"
+}
+
+// safeMediaPath turns a stored media_path into an absolute path and checks it
+// stays inside one of the media folders, after symlinks are resolved. The
+// file name part came from another phone, so a path that climbs out
+// ("../../.env") or a link that points out is refused.
+func safeMediaPath(root, p string) (string, error) {
+	if p == "" {
+		return "", fmt.Errorf("unsafe media path: empty")
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		rootAbs = r
+	}
+	abs := p
+	if !filepath.IsAbs(abs) {
+		cwd, _ := filepath.Abs(".")
+		abs = filepath.Join(cwd, abs)
+	}
+	abs = filepath.Clean(abs)
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("media file: %w", err)
+	}
+	for _, sub := range mediaSubdirs {
+		dir := filepath.Join(rootAbs, sub) + string(filepath.Separator)
+		if strings.HasPrefix(real, dir) {
+			return real, nil
+		}
+	}
+	return "", fmt.Errorf("unsafe media path: outside the media folders")
+}
+
+// readDocument reads the text of one file, but only when its name says too
+// little ("Receipt.pdf", "IMG_1234.pdf"). A clear name gets a 'skipped' row so
+// the queue does not pick it again. A picture sent as a file goes to the
+// image describer, and only when image descriptions are on.
+func (m *MediaUnderstandingManager) readDocument(p db.PendingMediaMessage, path string) *db.MediaUnderstanding {
+	row := &db.MediaUnderstanding{ChatJID: p.ChatJID, MessageID: p.MessageID, Kind: db.MUDocText}
+	skip := func(why string) *db.MediaUnderstanding {
+		row.Status, row.Error = db.MUSkipped, why
+		return row
+	}
+	if !doctext.UnclearName(p.FileName) {
+		return skip("name is clear")
+	}
+	var text string
+	var err error
+	switch kind := doctext.KindOf(p.FileName, p.Mime); kind {
+	case doctext.KindNone:
+		return skip("no local reader")
+	case doctext.KindImage:
+		if !m.enabledFor("image") {
+			return skip(skipImagesOff)
+		}
+		text, err = m.describeImage(path, p.Mime)
+		text = doctext.Clip(text, doctext.MaxRunes)
+	default:
+		ctx, cancel := newTimeoutCtx(time.Minute)
+		text, err = doctext.Read(ctx, path, kind)
+		cancel()
+	}
+	switch {
+	case err != nil:
+		row.Status, row.Error = db.MUError, err.Error()
+	case strings.TrimSpace(text) == "":
+		return skip("no text inside (scanned?)")
+	default:
+		row.Status, row.Content = db.MUOK, text
+	}
+	return row
 }
 
 // detectWhisperBinary returns the path to a local whisper CLI, or "" if none.
@@ -613,9 +802,8 @@ func (m *MediaUnderstandingManager) recentChatLinesBefore(chatJID, msgID string,
 	return lines
 }
 
-// imageDescribePrompt instructs Codex to describe one WhatsApp image. Mirrors
-// the previous Claude vision sidecar, with an explicit "no tools" guard since
-// Codex is otherwise an agentic coding CLI.
+// imageDescribePrompt asks the model to describe one WhatsApp image. The
+// "no tools" line is for Codex, which is otherwise an agentic coding CLI.
 const imageDescribePrompt = `Describe this WhatsApp image in 1-3 short sentences. Cover:
 - What kind of image it is (screenshot, photo, document, meme, etc.)
 - The main subject or any visible text (OCR the readable text)
@@ -625,16 +813,20 @@ If the image contains Arabic text, transcribe it in Arabic; keep English in Engl
 If the image is uninformative (blank, decorative), output exactly: Uninformative.
 Do not run any commands or use any tools. Output only the description text.`
 
-// describeImage runs Codex vision on a single image file.
-func (m *MediaUnderstandingManager) describeImage(path string) (string, error) {
-	out, err := codexExec("describe", 2*time.Minute, imageDescribePrompt, path)
-	if err != nil {
-		return "", fmt.Errorf("codex vision failed: %v", err)
+// describeSlots is the one limit on image model calls, shared by the image
+// worker and the file worker (pictures sent as files). At most 2 at once.
+var describeSlots = make(chan struct{}, 2)
+
+// describeImage runs the configured image describer on one image file.
+func (m *MediaUnderstandingManager) describeImage(path, mime string) (string, error) {
+	if mime == "" {
+		mime = "image/jpeg"
 	}
-	if strings.TrimSpace(out) == "" {
-		return "", fmt.Errorf("codex vision: empty result")
-	}
-	return out, nil
+	describeSlots <- struct{}{}
+	defer func() { <-describeSlots }()
+	ctx, cancel := newTimeoutCtx(3 * time.Minute)
+	defer cancel()
+	return m.imageDescriber().Describe(ctx, path, mime, imageDescribePrompt)
 }
 
 // ── HTTP handler ────────────────────────────────────────────────────
@@ -643,16 +835,22 @@ type mediaStatusBody struct {
 	Disabled        bool          `json:"disabled"` // feature parked behind the rate-limit guard
 	AudioEnabled    bool          `json:"audio_enabled"`
 	ImageEnabled    bool          `json:"image_enabled"`
+	DocEnabled      bool          `json:"doc_enabled"`
+	ImageEngine     string        `json:"image_engine"`
+	Since           int64         `json:"since"` // oldest message time the image/file workers read
 	WhisperDetected bool          `json:"whisper_detected"`
 	WhisperBinary   string        `json:"whisper_binary,omitempty"`
 	Stats           db.MediaStats `json:"stats"`
 }
 
 // handleMediaStatus is the GET status / POST toggle endpoint for media
-// understanding (voice + image).
+// understanding (voice, image, file text).
 //
 //	GET  /api/v2/media/understanding
-//	POST /api/v2/media/understanding  {audio_enabled?, image_enabled?}
+//	POST /api/v2/media/understanding  {audio_enabled?, image_enabled?, doc_enabled?, backfill_days?}
+//
+// backfill_days (e.g. 60) opens the window to that many days back and turns
+// on images and files; the normal queue then works through it, newest first.
 func (s *Server) handleMediaUnderstanding(w http.ResponseWriter, r *http.Request) {
 	if s.mediaUnderstanding == nil {
 		jsonError(w, 503, "media worker not initialised")
@@ -661,18 +859,13 @@ func (s *Server) handleMediaUnderstanding(w http.ResponseWriter, r *http.Request
 	m := s.mediaUnderstanding
 	switch r.Method {
 	case http.MethodGet:
-		jsonOK(w, mediaStatusBody{
-			Disabled:        !mediaUnderstandingEnabled,
-			AudioEnabled:    m.enabledFor("audio"),
-			ImageEnabled:    m.enabledFor("image"),
-			WhisperDetected: m.audioAvailable(),
-			WhisperBinary:   m.audioBin,
-			Stats:           s.store.CountMedia(),
-		})
+		jsonOK(w, m.status())
 	case http.MethodPost:
 		var req struct {
 			AudioEnabled *bool `json:"audio_enabled,omitempty"`
 			ImageEnabled *bool `json:"image_enabled,omitempty"`
+			DocEnabled   *bool `json:"doc_enabled,omitempty"`
+			BackfillDays int   `json:"backfill_days,omitempty"`
 		}
 		decodeJSON(r, &req)
 		if req.AudioEnabled != nil {
@@ -681,15 +874,28 @@ func (s *Server) handleMediaUnderstanding(w http.ResponseWriter, r *http.Request
 		if req.ImageEnabled != nil {
 			m.setEnabled("image", *req.ImageEnabled)
 		}
-		jsonOK(w, mediaStatusBody{
-			Disabled:        !mediaUnderstandingEnabled,
-			AudioEnabled:    m.enabledFor("audio"),
-			ImageEnabled:    m.enabledFor("image"),
-			WhisperDetected: m.audioAvailable(),
-			WhisperBinary:   m.audioBin,
-			Stats:           s.store.CountMedia(),
-		})
+		if req.DocEnabled != nil {
+			m.setEnabled("document", *req.DocEnabled)
+		}
+		if req.BackfillDays > 0 {
+			m.startBackfill(req.BackfillDays)
+		}
+		jsonOK(w, m.status())
 	default:
 		methodNotAllowed(w)
+	}
+}
+
+func (m *MediaUnderstandingManager) status() mediaStatusBody {
+	return mediaStatusBody{
+		Disabled:        !mediaUnderstandingEnabled,
+		AudioEnabled:    m.enabledFor("audio"),
+		ImageEnabled:    m.enabledFor("image"),
+		DocEnabled:      m.enabledFor("document"),
+		ImageEngine:     m.imageDescriber().Name(),
+		Since:           m.since(),
+		WhisperDetected: m.audioAvailable(),
+		WhisperBinary:   m.audioBin,
+		Stats:           m.s.store.CountMedia(),
 	}
 }
