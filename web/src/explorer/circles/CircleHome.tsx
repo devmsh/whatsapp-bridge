@@ -29,7 +29,7 @@ import { ChatAvatar } from '../ChatAvatar'
 import { clockTime } from '../format'
 import { KIND_BADGE, MAYBE_BADGE, RED_BADGE, dmFor, isMine, isOpen, isOverdue, personOf, requestedAt, shortDate } from '../taskUtil'
 import { ArchiveBanner } from './ArchiveBanner'
-import { readKept, writeKept } from './archive'
+import { readKept, writeKept, restoreCircle } from './archive'
 import { CirclePeople } from './CirclePeople'
 import { CircleSettingsTab, splitNotes } from './CircleSettingsTab'
 import { AddMembers } from './AddMembers'
@@ -450,8 +450,31 @@ export function CircleHome({
   // --- header ---------------------------------------------------------------
   const crumbs = home?.breadcrumb || []
   const digest = home?.digest
+  const restore = async () => {
+    try {
+      await restoreCircle(circleId)
+      onCirclesChanged()
+      reload()
+    } catch (e) {
+      alert('Could not restore the circle: ' + (e as Error).message)
+    }
+  }
   const header = (
     <header className="pb-1">
+      {archivedAt > 0 && (
+        <div
+          role="status"
+          className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-neutral-200"
+        >
+          <span>This circle is archived. Its chats, tasks and meetings are kept.</span>
+          <button
+            onClick={restore}
+            className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500"
+          >
+            Restore
+          </button>
+        </div>
+      )}
       <div className="flex min-w-0 flex-wrap items-center gap-1 text-[13px] text-neutral-400">
         <button
           onClick={onBack}
