@@ -478,6 +478,9 @@ type CircleChat struct {
 	JID      string `json:"jid"`
 	Via      string `json:"via"` // group | manual | computed
 	CircleID int64  `json:"circle_id"`
+	// CircleIDs are all the circles of the tree that hold the chat (CircleID
+	// is the first of them). The home uses them for the "in MoFA" chip.
+	CircleIDs []int64 `json:"circle_ids,omitempty"`
 }
 
 // CircleChats returns the chats of a circle (and its sub-circles when subs
@@ -487,13 +490,23 @@ type CircleChat struct {
 func (s *Store) CircleChats(m *CircleModel, circleID int64, subs bool) ([]CircleChat, error) {
 	tree := m.Subtree(circleID, subs)
 	out := []CircleChat{}
-	seen := map[string]bool{}
+	seen := map[string]int{} // jid -> index in out
 	add := func(jid, via string, cid int64) {
-		if jid == "" || seen[jid] {
+		if jid == "" {
 			return
 		}
-		seen[jid] = true
-		out = append(out, CircleChat{JID: jid, Via: via, CircleID: cid})
+		if i, ok := seen[jid]; ok {
+			// The first circle keeps the row; note the other circles too.
+			for _, x := range out[i].CircleIDs {
+				if x == cid {
+					return
+				}
+			}
+			out[i].CircleIDs = append(out[i].CircleIDs, cid)
+			return
+		}
+		seen[jid] = len(out)
+		out = append(out, CircleChat{JID: jid, Via: via, CircleID: cid, CircleIDs: []int64{cid}})
 	}
 	ids := make([]int64, 0, len(tree))
 	for id := range tree {
@@ -535,7 +548,6 @@ func (s *Store) CircleChats(m *CircleModel, circleID int64, subs bool) ([]Circle
 				for _, f := range m.dmChatForms(p) {
 					add(f, "computed", h)
 				}
-				break
 			}
 		}
 	}

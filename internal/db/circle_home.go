@@ -96,15 +96,15 @@ type HomeMeeting struct {
 
 // HomeChat is a chat row.
 type HomeChat struct {
-	JID           string `json:"jid"`
-	Name          string `json:"name"`
-	Kind          string `json:"kind"` // group | dm
-	Via           string `json:"via"`  // group | manual | computed
-	LastMessageAt int64  `json:"last_message_at"`
-	UnreadCount   int    `json:"unread_count"`
-	Archived      bool   `json:"archived"`
-	AwaitingReply bool   `json:"awaiting_reply,omitempty"`
-	circle        int64  // the (sub-)circle the chat comes from
+	JID           string  `json:"jid"`
+	Name          string  `json:"name"`
+	Kind          string  `json:"kind"` // group | dm
+	Via           string  `json:"via"`  // group | manual | computed
+	LastMessageAt int64   `json:"last_message_at"`
+	UnreadCount   int     `json:"unread_count"`
+	Archived      bool    `json:"archived"`
+	AwaitingReply bool    `json:"awaiting_reply,omitempty"`
+	circles       []int64 // the circles of the tree that hold the chat
 }
 
 // HomePerson is a person row.
@@ -376,16 +376,35 @@ func (d *homeData) awaiting(jid string, c Chat) bool {
 }
 
 // from picks the sub-circle an item comes from, for the "in MoFA" chip. It
-// is 0 when the item is linked to the open circle itself, or to no circle of
-// the tree. With several, the first in the list wins.
-func (d *homeData) from(open int64, tree map[int64]bool, ids []int64) (int64, string) {
-	pick := int64(0)
+// is 0 when the item is in the open circle itself, or in no circle of the
+// tree.
+//
+// The links are first cut to the tree, then to their leaves: a circle is
+// dropped when a circle under it is linked too ([MoFA, Sentra, ID8] is just
+// MoFA; its parents are implied). This is the rule of leafCircleIds in the
+// web app. When more leaves are left, the deepest wins (then the smaller id).
+//
+// openWins is for chats: a chat that is a direct member of the open circle
+// gets no chip, even when a sub-circle holds it too. A task link to the open
+// circle is often only a rolled-up parent link, so tasks use the leaf rule.
+func (d *homeData) from(open int64, tree map[int64]bool, ids []int64, openWins bool) (int64, string) {
+	in := []int64{}
 	for _, cid := range ids {
-		if cid == open {
+		if cid == 0 || !tree[cid] {
+			continue
+		}
+		if openWins && cid == open {
 			return 0, ""
 		}
-		if pick == 0 && cid != 0 && tree[cid] {
-			pick = cid
+		in = append(in, cid)
+	}
+	pick, depth := int64(0), 0
+	for _, cid := range d.m.Collapse(in) { // sorted by id
+		if cid == open {
+			return 0, "" // only left when nothing under it is linked
+		}
+		if n := len(d.m.Path(cid)); n > depth {
+			pick, depth = cid, n
 		}
 	}
 	if pick == 0 {
@@ -433,7 +452,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		if !in {
 			continue
 		}
-		fromID, fromName := d.from(id, tree, t.CircleIDs)
+		fromID, fromName := d.from(id, tree, t.CircleIDs, false)
 		p.Tasks = append(p.Tasks, HomeTask{Task: t, CircleID: fromID, CircleName: fromName})
 		p.Counts.OpenTasks.Total++
 		switch t.Kind {
@@ -497,7 +516,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 	byKey := map[string]int{}
 	rowsOut := []HomeChat{}
 	unread := map[string]int{}
-	chatCircle := map[string]int64{}
+	chatCircles := map[string][]int64{}
 	for _, ch := range cc {
 		if d.deleted[ch.JID] || d.hide(ch.JID) {
 			continue
@@ -514,14 +533,17 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 			key = pp.Key
 		}
 		row := HomeChat{JID: ch.JID, Kind: kind, Via: ch.Via, LastMessageAt: c.LastMessageAt,
-			UnreadCount: c.UnreadCount, Archived: c.IsArchived, circle: ch.CircleID}
+			UnreadCount: c.UnreadCount, Archived: c.IsArchived, circles: ch.CircleIDs}
 		if i, ok := byKey[key]; ok {
+			// Both forms are one chat: it is in the circles of both.
+			both := append(append([]int64{}, rowsOut[i].circles...), row.circles...)
 			if row.LastMessageAt > rowsOut[i].LastMessageAt {
 				row.UnreadCount += rowsOut[i].UnreadCount
 				rowsOut[i] = row
 			} else {
 				rowsOut[i].UnreadCount += row.UnreadCount
 			}
+			rowsOut[i].circles = both
 			continue
 		}
 		byKey[key] = len(rowsOut)
@@ -537,7 +559,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		}
 		if r.UnreadCount > 0 && !r.Archived {
 			unread[r.JID] = r.UnreadCount
-			chatCircle[r.JID] = r.circle
+			chatCircles[r.JID] = r.circles
 		}
 		active := !r.Archived && r.LastMessageAt >= d.now-homeActiveWindow
 		if active {
@@ -547,7 +569,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 			r.Name = d.chatName(r.JID)
 		}
 		if r.AwaitingReply {
-			fromID, fromName := d.from(id, tree, []int64{r.circle})
+			fromID, fromName := d.from(id, tree, r.circles, true)
 			p.NeedsYou = append(p.NeedsYou, NeedItem{Kind: "awaiting_reply", Score: 2.5, Title: "Waiting for your reply",
 				ChatJID: r.JID, ChatName: r.Name, TS: r.LastMessageAt, CircleID: fromID, CircleName: fromName})
 		}
@@ -579,7 +601,7 @@ func (d *homeData) build(id int64, subs, lists bool) homePart {
 		for j := range unread {
 			if n := d.mentions[j]; n > 0 {
 				c := d.chats[j]
-				fromID, fromName := d.from(id, tree, []int64{chatCircle[j]})
+				fromID, fromName := d.from(id, tree, chatCircles[j], true)
 				p.NeedsYou = append(p.NeedsYou, NeedItem{Kind: "mention", Score: 1, Title: "You were mentioned",
 					ChatJID: j, ChatName: d.chatName(j), TS: c.LastMessageAt, Count: n, CircleID: fromID, CircleName: fromName})
 			}
