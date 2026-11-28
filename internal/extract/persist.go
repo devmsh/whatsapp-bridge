@@ -68,6 +68,9 @@ func PersistTheme(store *db.Store, meta RunMeta, th KeptTheme) (*db.Task, error)
 		Evidence:        first.Task.Evidence,
 		Engine:          meta.Engine,
 		Confidence:      th.Confidence,
+		// The direction is the stored kind, so the Tasks page can filter by
+		// who must act.
+		Kind: th.Direction,
 	}
 	// CreateTask links the first message as the origin, which is what the
 	// reviewer clicks to see the conversation.

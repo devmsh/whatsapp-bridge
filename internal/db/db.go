@@ -76,6 +76,9 @@ func NewStore(path string) (*Store, error) {
 		`ALTER TABLE tasks ADD COLUMN evidence TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE tasks ADD COLUMN engine TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE tasks ADD COLUMN confidence REAL NOT NULL DEFAULT 0`,
+		// kind says who must act on a task: on_me | asked_by_me | team_client
+		// ("" = unknown). Old rows get it once from backfillTaskKinds.
+		`ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT ''`,
 		// checked_ts is the live-meetings follow-up watermark: messages in the
 		// meeting's chats up to this time were already read for changes. Added
 		// after the meetings table shipped, so existing databases need it bolted
@@ -90,6 +93,8 @@ func NewStore(path string) (*Store, error) {
 		`CREATE INDEX IF NOT EXISTS idx_messages_media_sha256 ON messages(media_sha256) WHERE media_sha256 != ''`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_review ON tasks(review_status)`,
 		`CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_kind ON tasks(kind)`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_origin ON tasks(origin_chat_jid)`,
 		`CREATE INDEX IF NOT EXISTS idx_mu_refined ON media_understanding(kind, refined, status)`,
 	} {
 		sqlDB.Exec(stmt)
@@ -105,7 +110,12 @@ func NewStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("seed client chats: %w", err)
 	}
 
-	return &Store{DB: sqlDB}, nil
+	st := &Store{DB: sqlDB}
+	if err := st.backfillTaskKinds(); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("backfill task kinds: %w", err)
+	}
+	return st, nil
 }
 
 // Close shuts down the database connection.

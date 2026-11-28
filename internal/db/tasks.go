@@ -42,17 +42,26 @@ type Task struct {
 	// Where an extracted task came from. Evidence is the words that caused it:
 	// showing them turns reviewing into a two-second judgement instead of a
 	// trip back into the chat.
-	Evidence   string  `json:"evidence,omitempty"`
-	Engine     string  `json:"engine,omitempty"`
-	Confidence float64 `json:"confidence,omitempty"`
-	ParentID   *int64  `json:"parent_id,omitempty"` // 2-level hierarchy; nil = top-level
-	CreatedAt  int64   `json:"created_at"`
-	UpdatedAt  int64   `json:"updated_at"`
+	Evidence   string  `json:"evidence"`
+	Engine     string  `json:"engine"`
+	Confidence float64 `json:"confidence"`
+	// Kind says who must act: on_me | asked_by_me | team_client, or "" for
+	// unknown (see task_kind.go).
+	Kind      string `json:"kind"`
+	ParentID  *int64 `json:"parent_id,omitempty"` // 2-level hierarchy; nil = top-level
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
 	// RequestedAt is when the work was asked: the time of the origin message
 	// (else the first linked message, else created_at). It is computed.
 	RequestedAt  int64   `json:"requested_at"`
 	MessageCount int     `json:"message_count"`        // computed
 	CircleIDs    []int64 `json:"circle_ids,omitempty"` // computed
+	// Computed for the UI: names of the people and the origin chat, and the
+	// item lines ("- text") of the description.
+	OwnerName     string   `json:"owner_name"`
+	RequesterName string   `json:"requester_name"`
+	ChatName      string   `json:"chat_name"`
+	Items         []string `json:"items"`
 }
 
 // TaskMessageLink is a linked message, enriched with its content for display.
@@ -77,7 +86,7 @@ func taskColumns() string {
 	return `id, title, description, status, priority, assignee_jid, creator_jid,
 		due_at, completed_at, origin_chat_jid, origin_message_id, review_status,
 		parent_id, COALESCE(evidence,''), COALESCE(engine,''),
-		COALESCE(confidence,0), created_at, updated_at,
+		COALESCE(confidence,0), COALESCE(kind,''), created_at, updated_at,
 		COALESCE((SELECT MIN(m.timestamp) FROM messages m
 		          WHERE m.id = tasks.origin_message_id AND m.chat_jid = tasks.origin_chat_jid),
 		         (SELECT MIN(m.timestamp) FROM task_messages tm
@@ -91,7 +100,7 @@ func scanTask(sc scanner, t *Task) error {
 	if err := sc.Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeJID,
 		&t.CreatorJID, &t.DueAt, &t.CompletedAt, &t.OriginChatJID, &t.OriginMessageID,
 		&t.ReviewStatus, &parent, &t.Evidence, &t.Engine, &t.Confidence,
-		&t.CreatedAt, &t.UpdatedAt, &t.RequestedAt); err != nil {
+		&t.Kind, &t.CreatedAt, &t.UpdatedAt, &t.RequestedAt); err != nil {
 		return err
 	}
 	if parent.Valid {
@@ -121,11 +130,11 @@ func (s *Store) CreateTask(t *Task) (*Task, error) {
 	res, err := s.DB.Exec(`INSERT INTO tasks
 		(title, description, status, priority, assignee_jid, creator_jid, due_at, completed_at,
 		 origin_chat_jid, origin_message_id, review_status, evidence, engine, confidence,
-		 created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		 kind, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.Title, t.Description, t.Status, t.Priority, t.AssigneeJID, t.CreatorJID, t.DueAt,
 		t.CompletedAt, t.OriginChatJID, t.OriginMessageID, t.ReviewStatus,
-		t.Evidence, t.Engine, t.Confidence, t.CreatedAt, t.UpdatedAt)
+		t.Evidence, t.Engine, t.Confidence, t.Kind, t.CreatedAt, t.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -148,6 +157,9 @@ func (s *Store) GetTask(id int64) (*Task, error) {
 	}
 	s.DB.QueryRow(`SELECT COUNT(*) FROM task_messages WHERE task_id = ?`, id).Scan(&t.MessageCount)
 	t.CircleIDs = s.taskCircleIDs(id)
+	one := []Task{*t}
+	s.enrichTasks(one)
+	*t = one[0]
 	return t, nil
 }
 
@@ -169,6 +181,7 @@ func (s *Store) scanTaskList(rows *sql.Rows) ([]Task, error) {
 		s.DB.QueryRow(`SELECT COUNT(*) FROM task_messages WHERE task_id = ?`, out[i].ID).Scan(&out[i].MessageCount)
 		out[i].CircleIDs = s.taskCircleIDs(out[i].ID)
 	}
+	s.enrichTasks(out)
 	return out, nil
 }
 
@@ -233,34 +246,48 @@ func (s *Store) CountTasksByReview() map[string]int {
 	return out
 }
 
+// TaskFilter narrows ListTasksFiltered. Empty fields do not filter.
+type TaskFilter struct {
+	Status   string
+	Assignee string
+	Kind     string // on_me | asked_by_me | team_client
+	// Chat keeps tasks made in this chat or with a linked message in it. A DM
+	// counts in both its phone and LID forms.
+	Chat string
+}
+
 // ListTasks returns tasks, optionally filtered by status and/or assignee.
 func (s *Store) ListTasks(status, assignee string) ([]Task, error) {
+	return s.ListTasksFiltered(TaskFilter{Status: status, Assignee: assignee})
+}
+
+// ListTasksFiltered returns tasks that match every set field of f.
+func (s *Store) ListTasksFiltered(f TaskFilter) ([]Task, error) {
 	q := `SELECT ` + taskColumns() + ` FROM tasks`
 	var conds []string
 	var args []interface{}
-	if status != "" {
+	if f.Status != "" {
 		conds = append(conds, "status = ?")
-		args = append(args, status)
+		args = append(args, f.Status)
 	}
-	if assignee != "" {
+	if f.Assignee != "" {
 		conds = append(conds, "assignee_jid = ?")
-		args = append(args, assignee)
+		args = append(args, f.Assignee)
+	}
+	if f.Kind != "" {
+		conds = append(conds, "COALESCE(kind,'') = ?")
+		args = append(args, f.Kind)
+	}
+	if f.Chat != "" {
+		cond, a := s.chatCond(f.Chat)
+		conds = append(conds, cond)
+		args = append(args, a...)
 	}
 	if len(conds) > 0 {
 		q += " WHERE " + strings.Join(conds, " AND ")
 	}
 	q += " ORDER BY (status='done' OR status='cancelled'), COALESCE(NULLIF(due_at,0), 9999999999), updated_at DESC"
 	rows, err := s.DB.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	return s.scanTaskList(rows)
-}
-
-// TasksForChat returns tasks linked to any message in the given chat.
-func (s *Store) TasksForChat(chatJID string) ([]Task, error) {
-	rows, err := s.DB.Query(`SELECT `+taskColumns()+` FROM tasks WHERE id IN
-		(SELECT task_id FROM task_messages WHERE chat_jid = ?) ORDER BY updated_at DESC`, chatJID)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +338,8 @@ func (s *Store) TasksForCircle(circleID int64) ([]Task, error) {
 	return s.scanTaskList(rows)
 }
 
-// UpdateTask updates the editable fields. completed_at follows the status.
+// UpdateTask updates the editable fields and the kind. completed_at follows
+// the status.
 func (s *Store) UpdateTask(t *Task) error {
 	now := time.Now().Unix()
 	completedAt := t.CompletedAt
@@ -322,9 +350,14 @@ func (s *Store) UpdateTask(t *Task) error {
 	} else {
 		completedAt = 0
 	}
+	// Acting on a task accepts it: a pending task that the user edits or
+	// marks done is no longer waiting for review.
 	_, err := s.DB.Exec(`UPDATE tasks SET title=?, description=?, status=?, priority=?,
-		assignee_jid=?, due_at=?, completed_at=?, updated_at=? WHERE id=?`,
-		t.Title, t.Description, t.Status, t.Priority, t.AssigneeJID, t.DueAt, completedAt, now, t.ID)
+		assignee_jid=?, due_at=?, completed_at=?, kind=?, updated_at=?,
+		review_status = CASE WHEN review_status = ? THEN ? ELSE review_status END
+		WHERE id=?`,
+		t.Title, t.Description, t.Status, t.Priority, t.AssigneeJID, t.DueAt, completedAt,
+		t.Kind, now, ReviewPending, ReviewAccepted, t.ID)
 	return err
 }
 
