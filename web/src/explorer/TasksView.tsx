@@ -41,6 +41,21 @@ export function TasksView({
   const [creating, setCreating] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [busy, setBusy] = useState(false)
+  // How the list is grouped and sorted. Kept between visits.
+  const [groupBy, setGroupByState] = useState<GroupBy>(
+    () => (localStorage.getItem('tasks.groupBy') as GroupBy) || 'circle',
+  )
+  const [sortDir, setSortDirState] = useState<SortDir>(
+    () => (localStorage.getItem('tasks.sortDir') as SortDir) || 'newest',
+  )
+  const setGroupBy = (g: GroupBy) => {
+    setGroupByState(g)
+    localStorage.setItem('tasks.groupBy', g)
+  }
+  const setSortDir = (d: SortDir) => {
+    setSortDirState(d)
+    localStorage.setItem('tasks.sortDir', d)
+  }
 
   // Scope: filter tasks by the sidebar selection.
   const scoped = useMemo(
@@ -60,7 +75,10 @@ export function TasksView({
   }, [scoped, statusFilter])
 
   // Group by circle when scope is a broad view; flat when scope is a circle.
-  const grouped = useMemo(() => groupForRender(filtered, circles, selection), [filtered, circles, selection])
+  const grouped = useMemo(
+    () => groupForRender(filtered, circles, selection, groupBy, sortDir),
+    [filtered, circles, selection, groupBy, sortDir],
+  )
   const heading = describeSelection(selection, circles)
   const tasksScopedCount = scoped.length
 
@@ -120,6 +138,25 @@ export function TasksView({
               {s === 'in_progress' ? 'Doing' : s.charAt(0).toUpperCase() + s.slice(1)}
             </button>
           ))}
+          <span className="ml-auto flex items-center gap-1.5">
+            <span className="text-neutral-500">Group</span>
+            <select
+              value={groupBy}
+              onChange={(e) => setGroupBy(e.target.value as GroupBy)}
+              className="rounded-md border border-neutral-700 bg-neutral-900 px-1.5 py-1 text-neutral-200 outline-none"
+              aria-label="Group tasks by"
+            >
+              <option value="circle">By circle</option>
+              <option value="date">By request date</option>
+            </select>
+            <button
+              onClick={() => setSortDir(sortDir === 'newest' ? 'oldest' : 'newest')}
+              className="rounded-md border border-neutral-700 px-2 py-1 text-neutral-200 hover:bg-neutral-800"
+              title="Sort by request date"
+            >
+              {sortDir === 'newest' ? 'Newest first ↓' : 'Oldest first ↑'}
+            </button>
+          </span>
         </div>
 
         {creating && (
@@ -342,6 +379,11 @@ function TaskRow({
                 {new Date(t.due_at * 1000).toLocaleDateString()}
               </span>
             )}
+            {requestedAt(t) > 0 && (
+              <span title="Asked on">
+                Asked {new Date(requestedAt(t) * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+              </span>
+            )}
             {t.message_count > 0 && <span>💬 {t.message_count}</span>}
           </span>
         </span>
@@ -392,6 +434,36 @@ function Chip({
 
 type ParentEntry = { parent: Task; children: Task[] }
 type Group = { key: string; label?: string; color?: string; items: ParentEntry[] }
+type GroupBy = 'circle' | 'date'
+type SortDir = 'newest' | 'oldest'
+
+// requestedAt is when the work was asked (the origin message time).
+function requestedAt(t: Task): number {
+  return t.requested_at || t.created_at || 0
+}
+
+// dayKey and dayLabel name the local day of a time in seconds.
+function dayKey(ts: number): string {
+  const d = new Date(ts * 1000)
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+}
+function dayLabel(ts: number): string {
+  if (!ts) return 'No date'
+  const d = new Date(ts * 1000)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const day = new Date(d)
+  day.setHours(0, 0, 0, 0)
+  const diff = Math.round((today.getTime() - day.getTime()) / 86400000)
+  if (diff === 0) return 'Today'
+  if (diff === 1) return 'Yesterday'
+  return d.toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric',
+  })
+}
 
 // filterByScope narrows a task list to the sidebar's current selection.
 function filterByScope(tasks: Task[], selection: TasksSelection, ownJID: string): Task[] {
@@ -429,6 +501,8 @@ function groupForRender(
   tasks: Task[],
   circles: Circle[],
   selection: TasksSelection,
+  groupBy: GroupBy,
+  sortDir: SortDir,
 ): Group[] {
   // First build parent/child entries (2-level).
   const byId = new Map<number, Task>()
@@ -447,7 +521,24 @@ function groupForRender(
     if (t.parent_id && byId.has(t.parent_id)) continue
     entries.push({ parent: t, children: childrenOf.get(t.id) || [] })
   }
-  // Sort entries: parents first (more children → higher), then by priority/recency.
+  // Newest or oldest request first. In the circle view, parents and high
+  // priority still come first; the date breaks ties.
+  const sign = sortDir === 'newest' ? -1 : 1
+  const byDate = (a: ParentEntry, b: ParentEntry) =>
+    sign * (requestedAt(a.parent) - requestedAt(b.parent))
+
+  if (groupBy === 'date') {
+    entries.sort(byDate)
+    const out: Group[] = []
+    for (const e of entries) {
+      const ts = requestedAt(e.parent)
+      const key = ts ? dayKey(ts) : 'none'
+      const last = out[out.length - 1]
+      if (last && last.key === key) last.items.push(e)
+      else out.push({ key, label: dayLabel(ts), items: [e] })
+    }
+    return out
+  }
   entries.sort((a, b) => {
     const aP = a.children.length > 0 ? 1 : 0
     const bP = b.children.length > 0 ? 1 : 0
@@ -455,7 +546,7 @@ function groupForRender(
     const aPrio = a.parent.priority === 'high' ? 0 : 1
     const bPrio = b.parent.priority === 'high' ? 0 : 1
     if (aPrio !== bPrio) return aPrio - bPrio
-    return (b.parent.updated_at || 0) - (a.parent.updated_at || 0)
+    return byDate(a, b)
   })
 
   if (selection.kind === 'circle') {

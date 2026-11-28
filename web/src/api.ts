@@ -608,6 +608,7 @@ export interface Task {
   parent_id?: number | null
   created_at: number
   updated_at: number
+  requested_at?: number // when the work was asked (origin message time)
   message_count: number
   circle_ids?: number[]
 }

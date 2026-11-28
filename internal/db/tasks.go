@@ -42,12 +42,15 @@ type Task struct {
 	// Where an extracted task came from. Evidence is the words that caused it:
 	// showing them turns reviewing into a two-second judgement instead of a
 	// trip back into the chat.
-	Evidence     string  `json:"evidence,omitempty"`
-	Engine       string  `json:"engine,omitempty"`
-	Confidence   float64 `json:"confidence,omitempty"`
-	ParentID     *int64  `json:"parent_id,omitempty"` // 2-level hierarchy; nil = top-level
-	CreatedAt    int64   `json:"created_at"`
-	UpdatedAt    int64   `json:"updated_at"`
+	Evidence   string  `json:"evidence,omitempty"`
+	Engine     string  `json:"engine,omitempty"`
+	Confidence float64 `json:"confidence,omitempty"`
+	ParentID   *int64  `json:"parent_id,omitempty"` // 2-level hierarchy; nil = top-level
+	CreatedAt  int64   `json:"created_at"`
+	UpdatedAt  int64   `json:"updated_at"`
+	// RequestedAt is when the work was asked: the time of the origin message
+	// (else the first linked message, else created_at). It is computed.
+	RequestedAt  int64   `json:"requested_at"`
 	MessageCount int     `json:"message_count"`        // computed
 	CircleIDs    []int64 `json:"circle_ids,omitempty"` // computed
 }
@@ -74,7 +77,13 @@ func taskColumns() string {
 	return `id, title, description, status, priority, assignee_jid, creator_jid,
 		due_at, completed_at, origin_chat_jid, origin_message_id, review_status,
 		parent_id, COALESCE(evidence,''), COALESCE(engine,''),
-		COALESCE(confidence,0), created_at, updated_at`
+		COALESCE(confidence,0), created_at, updated_at,
+		COALESCE((SELECT MIN(m.timestamp) FROM messages m
+		          WHERE m.id = tasks.origin_message_id AND m.chat_jid = tasks.origin_chat_jid),
+		         (SELECT MIN(m.timestamp) FROM task_messages tm
+		          JOIN messages m ON m.id = tm.message_id AND m.chat_jid = tm.chat_jid
+		          WHERE tm.task_id = tasks.id),
+		         created_at)`
 }
 
 func scanTask(sc scanner, t *Task) error {
@@ -82,7 +91,7 @@ func scanTask(sc scanner, t *Task) error {
 	if err := sc.Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeJID,
 		&t.CreatorJID, &t.DueAt, &t.CompletedAt, &t.OriginChatJID, &t.OriginMessageID,
 		&t.ReviewStatus, &parent, &t.Evidence, &t.Engine, &t.Confidence,
-		&t.CreatedAt, &t.UpdatedAt); err != nil {
+		&t.CreatedAt, &t.UpdatedAt, &t.RequestedAt); err != nil {
 		return err
 	}
 	if parent.Valid {
