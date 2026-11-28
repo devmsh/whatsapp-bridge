@@ -252,10 +252,11 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 		}
 
 		if Skippable(chunk, origins) {
-			// Nothing here is new work. But a sent file can still finish an
-			// open task, so the completion check runs. Done words stay with
+			// Nothing here is new work. But a sent file, or an image from a
+			// task's people, can still finish an open task, so the
+			// completion check runs. Done words stay with
 			// DoneReplies, as before.
-			if hasDelivery(chunk) {
+			if hasDeliveryFrom(chunk, open) {
 				checkDone(chunk)
 			}
 			res.Skipped++
@@ -609,7 +610,10 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					OriginChatJID: spec.ChatJID, OriginMessageID: originID,
 					MessageIDs:  itemMessageIDs(sv.th),
 					AssigneeJID: sv.th.OwnerJID, OwnerIsMe: me.Is(sv.th.OwnerJID),
-					AskedAt: sv.th.Items[0].Line.TS,
+					AskedAt:     sv.th.Items[0].Line.TS,
+					CreatorJID:  sv.th.CreatorJID,
+					CreatorName: contactName(d.Store, sv.th.CreatorJID),
+					CreatorIsMe: sv.th.CreatorJID != "" && me.Is(sv.th.CreatorJID),
 				})
 				if originID != "" {
 					origins[originID] = true
@@ -676,7 +680,7 @@ func verifyCompletion(c Chunk, p ProposedCompletion, open []OpenTask) bool {
 	}
 	for _, l := range c.Lines {
 		if l.MessageID == id && !l.Context {
-			return afterAsk(c, task, l) && fileFromOwner(task, l) && quoteMatches(l, p.Evidence) &&
+			return afterAsk(c, task, l) && fileFromParty(task, l) && quoteMatches(l, p.Evidence) &&
 				!LooksUnfinished(l.Text)
 		}
 	}
@@ -762,20 +766,40 @@ func afterAsk(c Chunk, t OpenTask, l Line) bool {
 	return asked == 0 || l.TS > asked
 }
 
-// fileFromOwner: a sent file is proof only when the task's owner sent it.
-// For work on me that is a message from me; else the assignee. With no
-// owner known, the model decides.
-func fileFromOwner(t OpenTask, l Line) bool {
-	if l.MediaType != "document" {
+// fileFromParty: a sent file or image is proof only when one of the
+// task's two people sent it: the owner, or the person who asked (he may do
+// the work himself and send a screenshot of it). Never a third person. For
+// work on me the owner is a message from me; else the assignee. With no
+// owner known, the model decides. The model still decides if the file is
+// the finished work and not the material to start it.
+func fileFromParty(t OpenTask, l Line) bool {
+	if !isSentMedia(l) {
 		return true
 	}
-	if t.OwnerIsMe {
-		return l.FromMe
-	}
-	if t.AssigneeJID == "" {
+	if !t.OwnerIsMe && t.AssigneeJID == "" {
 		return true
 	}
-	return !l.FromMe && partyDigits(l.SenderJID) == partyDigits(t.AssigneeJID)
+	return isParty(t, l)
+}
+
+// isParty says the line comes from the task's owner or its requester.
+func isParty(t OpenTask, l Line) bool {
+	if l.FromMe {
+		return t.OwnerIsMe || t.CreatorIsMe
+	}
+	from := partyDigits(l.SenderJID)
+	if from == "" {
+		return false
+	}
+	if !t.OwnerIsMe && t.AssigneeJID != "" && from == partyDigits(t.AssigneeJID) {
+		return true
+	}
+	return !t.CreatorIsMe && t.CreatorJID != "" && from == partyDigits(t.CreatorJID)
+}
+
+// isSentMedia says a line is a sent document or image.
+func isSentMedia(l Line) bool {
+	return l.MediaType == "document" || l.MediaType == "image"
 }
 
 func trimHash(s string) string {
@@ -849,11 +873,12 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 	rows, err := store.DB.Query(`
 		SELECT DISTINCT t.id, t.title, COALESCE(c.name, ''),
 		       COALESCE(t.origin_chat_jid,''), COALESCE(t.origin_message_id,''),
-		       COALESCE(t.assignee_jid,''),
+		       COALESCE(t.assignee_jid,''), COALESCE(t.creator_jid,''), COALESCE(cr.name,''),
 		       COALESCE((SELECT MIN(m.timestamp) FROM messages m
 		                  WHERE m.id = t.origin_message_id AND m.chat_jid = t.origin_chat_jid), 0)
 		FROM tasks t
 		LEFT JOIN contacts c ON c.jid = t.assignee_jid
+		LEFT JOIN contacts cr ON cr.jid = t.creator_jid
 		LEFT JOIN task_circles tc ON tc.task_id = t.id
 		WHERE t.status != 'done' AND t.review_status != 'rejected'
 		  AND (t.origin_chat_jid = ?1
@@ -880,8 +905,9 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 	for rows.Next() {
 		var t OpenTask
 		if rows.Scan(&t.ID, &t.Title, &t.OwnerName, &t.OriginChatJID, &t.OriginMessageID,
-			&t.AssigneeJID, &t.AskedAt) == nil {
+			&t.AssigneeJID, &t.CreatorJID, &t.CreatorName, &t.AskedAt) == nil {
 			t.OwnerIsMe = me.Is(t.AssigneeJID)
+			t.CreatorIsMe = t.CreatorJID != "" && me.Is(t.CreatorJID)
 			out = append(out, t)
 		}
 	}
