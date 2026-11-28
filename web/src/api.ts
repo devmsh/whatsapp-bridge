@@ -615,6 +615,11 @@ export interface Task {
   requested_at?: number // when the work was asked (origin message time)
   message_count: number
   circle_ids?: number[]
+  /** circle_ids plus every circle above them (a sub-circle's task also
+      belongs to its parents). Circle filters and counts use this. */
+  circle_ids_all?: number[]
+  /** The same circles as circle_ids, with how each link was made. */
+  circle_links?: TaskCircleLink[]
   // Who must act ('' = unknown, e.g. an old manual task).
   kind: TaskKind
   owner_name: string // the assignee's name ('' when nobody)
@@ -638,6 +643,25 @@ export interface MaybeDone {
   ts: number // the message time (0 when not stored)
   sender_name: string
   is_from_me: boolean
+}
+
+// TaskCircleLink is one task-to-circle link. Only 'manual' links (pinned by
+// the user) can be unpinned; the others come back on the next recompute.
+export interface TaskCircleLink {
+  circle_id: number
+  source: 'chat' | 'person' | 'ai' | 'manual' | 'legacy' | string
+  confidence?: number
+}
+
+// ChatCirclesInfo: the circles of one chat. A group: the circles that hold
+// it. A DM: the circle its person is fully in. A shared DM (the person is in
+// several circles) belongs to none: shared is true and circle_ids lists the
+// circles the person appears in.
+export interface ChatCirclesInfo {
+  jid: string
+  kind: 'group' | 'dm'
+  shared: boolean
+  circle_ids: number[]
 }
 
 export type TaskKind = 'on_me' | 'asked_by_me' | 'team_client' | ''
@@ -1543,6 +1567,19 @@ export const api = {
   // circleChats returns the flattened set of chat JIDs belonging to a
   // circle (including its sub-circles), used by Focus Mode's chat-list
   // panel to filter the global chats list down to this circle.
+  chatCirclesInfo: async (jid: string): Promise<ChatCirclesInfo> => {
+    const res = await fetch(`/api/v2/chats/${encodeURIComponent(jid)}/circles-info`)
+    if (!res.ok) throw new Error(`${res.status}`)
+    return res.json()
+  },
+  // circleChatMap: the circles of every chat that has any (hidden chats left
+  // out). Drives the circle dots in the chat list.
+  circleChatMap: async (): Promise<Record<string, ChatCirclesInfo>> => {
+    const res = await fetch('/api/v2/circles/chat-map')
+    if (!res.ok) throw new Error(`${res.status}`)
+    const data = (await res.json()) as { chats?: Record<string, ChatCirclesInfo> }
+    return data.chats || {}
+  },
   circleChats: async (id: number): Promise<string[]> => {
     const res = await fetch(`/api/v2/circles/${id}/chats`)
     const data = await res.json()

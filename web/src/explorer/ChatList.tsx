@@ -9,6 +9,9 @@ import { useChatLabels } from '../hooks/useChatLabels'
 import { usePoll } from '../hooks/usePoll'
 import { WallpaperPicker } from './WallpaperPicker'
 import { CirclePickerModal } from './circles/CirclePicker'
+import { CircleFilterPill } from './circles/CircleFilterPill'
+import { useCircleChatMap } from './circles/CircleLinks'
+import { descendantIds } from './circleTree'
 
 // ChatList shows the time-ordered list of chats. Search is handled by the
 // global SearchBar in the top bar — there's no per-list filter anymore.
@@ -67,6 +70,26 @@ export function ChatList({
   useEffect(() => {
     if (labelFilter && !chatLabels.some((l) => l.id === labelFilter)) setLabelFilter(null)
   }, [labelFilter, chatLabels])
+  // Circles of every chat (hidden chats left out): the dot on a row and the
+  // Circle filter. Reloads when the circles change (after an edit).
+  const chatCircles = useCircleChatMap(circles)
+  const circleById = useMemo(() => new Map(circles.map((c) => [c.id, c] as const)), [circles])
+  // Filter the list to one circle and its sub-circles. A shared DM (the
+  // person is in several circles) belongs to none, like on the circle home.
+  const [circleFilter, setCircleFilter] = useState<number | null>(null)
+  const circleScope = useMemo(
+    () => (circleFilter == null ? null : new Set([circleFilter, ...descendantIds(circles, circleFilter)])),
+    [circleFilter, circles],
+  )
+  // Only circles that hold a chat are offered in the filter.
+  const circlesWithChats = useMemo(() => {
+    const s = new Set<number>()
+    for (const info of Object.values(chatCircles)) if (!info.shared) for (const id of info.circle_ids) s.add(id)
+    return s
+  }, [chatCircles])
+  useEffect(() => {
+    if (circleFilter != null && circles.length && !circleById.has(circleFilter)) setCircleFilter(null)
+  }, [circleFilter, circles.length, circleById])
   const [menu, setMenu] = useState<{ jid: string; title: string; x: number; y: number } | null>(null)
   // When set, shows the circle-membership picker for this chat.
   const [picking, setPicking] = useState<{ jid: string; title: string } | null>(null)
@@ -178,6 +201,12 @@ export function ChatList({
     if (labelFilter) {
       rows = rows.filter((r) => (labelAssignments[r.chat.jid] || []).includes(labelFilter))
     }
+    if (circleScope) {
+      rows = rows.filter((r) => {
+        const info = chatCircles[r.chat.jid]
+        return !!info && !info.shared && info.circle_ids.some((id) => circleScope.has(id))
+      })
+    }
     if (filter === 'all') return rows
     return rows.filter((r) => {
       if (filter === 'unread') return (r.chat.unread_count || 0) > 0
@@ -188,7 +217,7 @@ export function ChatList({
       if (filter === 'drafts') return drafts.has(r.chat.jid)
       return true
     })
-  }, [normalRows, filter, drafts, labelFilter, labelAssignments])
+  }, [normalRows, filter, drafts, labelFilter, labelAssignments, circleScope, chatCircles])
 
   const rows = view === 'archived' ? archivedRows : filteredNormalRows
 
@@ -273,6 +302,16 @@ export function ChatList({
             <FilterPill id="drafts" current={filter} onPick={setFilter} count={filterCounts.drafts}>
               Drafts
             </FilterPill>
+          )}
+          {/* Circle filter: only the chats of one circle (and its
+              sub-circles). Works together with the pills on its left. */}
+          {circlesWithChats.size > 0 && (
+            <CircleFilterPill
+              circles={circles}
+              value={circleFilter}
+              onChange={setCircleFilter}
+              only={circlesWithChats}
+            />
           )}
           {/* Label filter chips — WA Business "tap a label to see its chats".
               Only labels in use appear; tapping toggles the single-label
@@ -381,6 +420,21 @@ export function ChatList({
                   {title}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
+                  {(() => {
+                    // The chat's first circle as a small dot (not for a
+                    // shared DM: it belongs to no single circle).
+                    const info = chatCircles[chat.jid]
+                    const c = info && !info.shared ? circleById.get(info.circle_ids[0]) : undefined
+                    if (!c) return null
+                    return (
+                      <span
+                        title={`Circle: ${c.name}`}
+                        aria-label={`Circle: ${c.name}`}
+                        className="h-2 w-2 rounded-full ring-1 ring-neutral-500/60"
+                        style={{ backgroundColor: c.color || '#737373' }}
+                      />
+                    )
+                  })()}
                   {(labelAssignments[chat.jid] || []).map((lid) => {
                     const l = labelById.get(lid)
                     if (!l) return null

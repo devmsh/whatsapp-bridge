@@ -1,4 +1,5 @@
-import type { Me, Task } from '../api'
+import type { Circle, Me, Task } from '../api'
+import { CircleChipLink, leafCircleIds } from './circles/CircleLinks'
 import {
   KIND_BADGE,
   KIND_LABEL,
@@ -121,9 +122,12 @@ export function TaskRow({
   onReject,
   onRestore,
   onOpenChat,
+  circles,
 }: {
   t: Task
   me?: Me | null
+  /** When given, the task's first circle shows as a link to the circle home. */
+  circles?: Circle[]
   selected?: boolean
   badge?: boolean
   hideChat?: boolean
@@ -140,6 +144,12 @@ export function TaskRow({
   const sameDM = !t.origin_chat_jid.endsWith('@g.us') && t.chat_name === p.name
   const due = done ? null : dueText(t)
   const asked = requestedAt(t)
+  // The most specific circles only (a parent is implied by its sub-circle).
+  const rowCircles = circles
+    ? leafCircleIds(t.circle_ids || [], circles)
+        .map((id) => circles.find((c) => c.id === id))
+        .filter((c): c is Circle => !!c)
+    : []
   return (
     <div
       className={
@@ -232,6 +242,12 @@ export function TaskRow({
             </span>
             {due && (
               <span className={due.late ? 'font-semibold ' + RED_TEXT : 'text-neutral-400'}>{due.text}</span>
+            )}
+            {rowCircles.length > 0 && (
+              <CircleChipLink
+                circle={rowCircles[0]}
+                suffix={rowCircles.length > 1 ? `+${rowCircles.length - 1}` : undefined}
+              />
             )}
           </div>
         </div>

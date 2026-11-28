@@ -12,6 +12,7 @@ import {
 } from '../api'
 import { clockTime, jidUser, mediaURL } from './format'
 import { Avatar, DoneCircle, Icon, Toast } from './TaskRow'
+import { TaskCircles } from './circles/TaskCircles'
 import {
   KIND_BADGE,
   KIND_LABEL,
@@ -75,7 +76,7 @@ export function TaskView({
   const [titleDraft, setTitleDraft] = useState('')
   const [editingTitle, setEditingTitle] = useState(false)
   const [assigning, setAssigning] = useState(false)
-  const [addingCircle, setAddingCircle] = useState(false)
+  const [circleBusy, setCircleBusy] = useState<Set<number>>(new Set())
 
   function reload() {
     return api
@@ -124,6 +125,17 @@ export function TaskView({
     await reload()
     onChanged()
   }
+  // pinCircle pins the task to a circle by hand, or unpins it.
+  async function pinCircle(circleId: number, pin: boolean) {
+    if (circleBusy.has(circleId)) return
+    setCircleBusy((b) => new Set(b).add(circleId))
+    await safe(() => (pin ? api.addTaskCircle(taskId, circleId) : api.removeTaskCircle(taskId, circleId)))
+    setCircleBusy((b) => {
+      const n = new Set(b)
+      n.delete(circleId)
+      return n
+    })
+  }
   const patch = (body: Parameters<typeof api.updateTask>[1]) => safe(() => api.updateTask(taskId, body))
 
   // toggleItem reads the task again first, so an item the scanner just added
@@ -165,7 +177,6 @@ export function TaskView({
     ? 'Me'
     : task.owner_name || (task.assignee_jid ? nameMap.get(task.assignee_jid) || '+' + jidUser(task.assignee_jid) : '')
   const askerName = isMine(task.creator_jid, me) ? 'Me' : task.requester_name || 'Unknown'
-  const taskCircles = circles.filter((c) => (task.circle_ids || []).includes(c.id))
   const isGroup = task.origin_chat_jid.endsWith('@g.us')
 
   const pickCls =
@@ -315,51 +326,14 @@ export function TaskView({
             </select>
           </span>
           <span className="self-start pt-0.5 text-neutral-400">Circles</span>
-          <span className="flex flex-wrap items-center gap-1.5">
-            {taskCircles.map((c) => (
-              <span
-                key={c.id}
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs"
-                style={{ backgroundColor: (c.color || '#64748b') + '26', color: c.color || undefined }}
-              >
-                <span dir="auto">{c.name}</span>
-                <button
-                  onClick={() => safe(() => api.removeTaskCircle(taskId, c.id))}
-                  aria-label={'Remove from ' + c.name}
-                  className="opacity-70 hover:opacity-100"
-                >
-                  ✕
-                </button>
-              </span>
-            ))}
-            <span className="relative">
-              <button
-                onClick={() => setAddingCircle((a) => !a)}
-                className="rounded-full border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 hover:bg-neutral-900"
-              >
-                + Circle
-              </button>
-              {addingCircle && (
-                <div className="absolute left-0 top-7 z-20 max-h-56 w-48 overflow-y-auto rounded-lg border border-neutral-700 bg-neutral-950 p-1 shadow-xl">
-                  {circles
-                    .filter((c) => !(task.circle_ids || []).includes(c.id))
-                    .map((c) => (
-                      <button
-                        key={c.id}
-                        onClick={() => {
-                          setAddingCircle(false)
-                          void safe(() => api.addTaskCircle(taskId, c.id))
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-neutral-900"
-                      >
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.color || '#64748b' }} />
-                        <span dir="auto" className="truncate">{c.name}</span>
-                      </button>
-                    ))}
-                </div>
-              )}
-            </span>
-          </span>
+          <TaskCircles
+            task={task}
+            circles={circles}
+            busy={circleBusy}
+            onOpenCircle={onClose}
+            onPin={(id) => pinCircle(id, true)}
+            onUnpin={(id) => pinCircle(id, false)}
+          />
         </div>
 
         {items.length > 0 && (

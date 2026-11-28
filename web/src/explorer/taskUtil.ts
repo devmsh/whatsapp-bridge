@@ -74,14 +74,22 @@ export const isNew = (t: Task) =>
   t.created_at >= now() - 86400 &&
   requestedAt(t) >= now() - 2 * 86400
 
+// taskCircleIdsAll is the task's circles plus every circle above them (a
+// sub-circle's task also belongs to its parents). The server sends it as
+// circle_ids_all; an old server only sends circle_ids.
+export const taskCircleIdsAll = (t: Task): number[] => t.circle_ids_all || t.circle_ids || []
+
 // matchesView says if a task belongs in a sidebar list.
-// For a circle, `scope` is the circle and all its sub-circles (a parent shows
-// its sub-circles' tasks). Without it, only the circle itself counts.
+// For a circle, a parent shows its sub-circles' tasks (decision 2): the
+// server's circle_ids_all rolls the circles up, so the Tasks page and the
+// circle home show the same number. `scope` (the circle and its sub-circles)
+// is only a fallback for a task without circle_ids_all.
 export function matchesView(t: Task, sel: TasksSelection, scope?: Set<number>): boolean {
   if (sel.kind === 'view' && sel.view === 'rejected') return t.review_status === 'rejected'
   if (t.review_status === 'rejected') return false
   if (sel.kind === 'circle') {
     if (!isOpen(t)) return false
+    if (t.circle_ids_all) return t.circle_ids_all.includes(sel.id)
     const ids = t.circle_ids || []
     return scope ? ids.some((id) => scope.has(id)) : ids.includes(sel.id)
   }

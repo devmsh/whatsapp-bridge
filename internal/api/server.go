@@ -215,6 +215,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v2/circles/for-member", s.handleCircleForMember)
 	s.mux.HandleFunc("/api/v2/circles/unassigned", s.handleCircleUnassigned)
 	s.mux.HandleFunc("/api/v2/circles/recent", s.handleCircleRecent)
+	s.mux.HandleFunc("/api/v2/circles/chat-map", s.handleCircleChatMap)
 	s.mux.HandleFunc("/api/v2/circles/", s.handleCircleByID)
 
 	// Meetings (prepared meetings: agenda, requirements, cross-chat trail)

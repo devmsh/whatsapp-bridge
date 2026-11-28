@@ -1,8 +1,7 @@
 import { useMemo } from 'react'
 import type { Circle, Task, TaskCounts } from '../api'
 import { CircleTree, type RowCounts } from './circles/CircleTree'
-import { descendantIds } from './circleTree'
-import { isOpen, RED_BADGE, type TaskViewName, type TasksSelection } from './taskUtil'
+import { isOpen, RED_BADGE, taskCircleIdsAll, type TaskViewName, type TasksSelection } from './taskUtil'
 
 export type { TasksSelection } from './taskUtil'
 
@@ -27,13 +26,15 @@ const LISTS: ListDef[] = [
   { view: 'rejected', label: 'Not a task', short: 'Not a task', dot: 'var(--color-neutral-600)' },
 ]
 
-// circleCounts counts open tasks per circle (rejected ones left out).
+// useCircleCounts counts open tasks per circle (rejected ones left out). A
+// parent circle counts its sub-circles' tasks too (circle_ids_all), once
+// each, so the number matches the list a click shows and the circle home.
 export function useCircleCounts(tasks: Task[]) {
   return useMemo(() => {
     const m = new Map<number, number>()
     for (const t of tasks) {
       if (t.review_status === 'rejected' || !isOpen(t)) continue
-      for (const id of t.circle_ids || []) m.set(id, (m.get(id) || 0) + 1)
+      for (const id of new Set(taskCircleIdsAll(t))) m.set(id, (m.get(id) || 0) + 1)
     }
     return m
   }, [tasks])
@@ -71,20 +72,13 @@ export function TasksSidebar({
   // Only circles with open tasks, shown as the shared tree (their parents
   // stay, so a sub-circle still sits under its parent).
   const withTasks = useMemo(() => new Set([...byCircle].filter(([, n]) => n > 0).map(([id]) => id)), [byCircle])
-  // The count on a row is the open tasks of the circle and its sub-circles,
-  // so it matches the list a click shows (a task is counted once).
+  // The count on a row is the open tasks of the circle and its sub-circles
+  // (already rolled up by circle_ids_all).
   const treeCounts = useMemo(() => {
     const m = new Map<number, RowCounts>()
-    if (withTasks.size === 0) return m
-    const open = tasks.filter((t) => t.review_status !== 'rejected' && isOpen(t) && (t.circle_ids || []).length > 0)
-    for (const c of circles) {
-      const scope = new Set([c.id, ...descendantIds(circles, c.id)])
-      if (![...scope].some((id) => withTasks.has(id))) continue
-      const n = open.filter((t) => (t.circle_ids || []).some((id) => scope.has(id))).length
-      if (n > 0) m.set(c.id, { open: n })
-    }
+    for (const [id, n] of byCircle) if (n > 0) m.set(id, { open: n })
     return m
-  }, [tasks, circles, withTasks])
+  }, [byCircle])
   return (
     <nav aria-label="Task lists" className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2">
       {shownLists(counts, selected).map((l) => (

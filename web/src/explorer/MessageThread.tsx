@@ -7,6 +7,7 @@ import {
 import { senderColor } from './colors'
 import { MessageBubble } from './MessageBubble'
 import { ChatCircles } from './ChatCircles'
+import { ChatCircleChip, useChatCirclesInfo } from './circles/CircleLinks'
 import { TagChips, TagEditor } from './Tags'
 import { ExtractionsModal } from './Extractions'
 import { ProfileCard } from './ProfileCard'
@@ -850,6 +851,9 @@ export function MessageThread({
   // chat (read live from the same localStorage queue Composer writes to).
   // Click opens the management popover with Cancel / Send-now per row.
   const scheduledForChat = useScheduledMessages().forJID(jid)
+  // The chat's circles for the chip next to the name. Bumped after an edit.
+  const [circleInfoVersion, setCircleInfoVersion] = useState(0)
+  const circleInfo = useChatCirclesInfo(jid, circleInfoVersion)
   const [showScheduledPopover, setShowScheduledPopover] = useState(false)
 
   return (
@@ -883,14 +887,28 @@ export function MessageThread({
               info modal (cycle 38); for DMs it opens the existing
               Dashboard (which also opens from the avatar — a wider tap
               target for the same destination). */}
-          <button
-            onClick={() => (group ? setGroupInfoOpen(true) : setContactInfoOpen(true))}
-            dir="auto"
-            title={group ? 'Group members + admins' : 'Contact info'}
-            className="block w-full truncate text-start text-sm font-semibold transition hover:opacity-80"
-          >
-            {title}
-          </button>
+          {/* Name, then the circle chip (a link to the circle home) and a
+              separate small "Edit circles" action. */}
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              onClick={() => (group ? setGroupInfoOpen(true) : setContactInfoOpen(true))}
+              dir="auto"
+              title={group ? 'Group members + admins' : 'Contact info'}
+              className="block min-w-0 truncate text-start text-sm font-semibold transition hover:opacity-80"
+            >
+              {title}
+            </button>
+            <ChatCircleChip info={circleInfo} circles={circles} />
+            <ChatCircles
+              jid={jid}
+              circles={circles}
+              variant="link"
+              onChanged={() => {
+                setCircleInfoVersion((v) => v + 1)
+                onCirclesChanged()
+              }}
+            />
+          </div>
           <div className="flex items-center gap-1.5 truncate text-xs">
             <span
               className={
@@ -1191,7 +1209,14 @@ export function MessageThread({
               {labelPickerOpen && (
                 <ChatLabelPicker jid={jid} onClose={() => setLabelPickerOpen(false)} />
               )}
-              <ChatCircles jid={jid} circles={circles} onChanged={onCirclesChanged} />
+              <ChatCircles
+                jid={jid}
+                circles={circles}
+                onChanged={() => {
+                  setCircleInfoVersion((v) => v + 1)
+                  onCirclesChanged()
+                }}
+              />
             </div>
           }
         />

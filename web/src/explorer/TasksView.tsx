@@ -6,6 +6,7 @@ import { Avatar, Icon, TaskRow, Toast } from './TaskRow'
 import { TaskChips } from './TasksSidebar'
 import { TaskView } from './TaskView'
 import { descendantIds } from './circleTree'
+import { openCircle } from './circles/CircleLinks'
 import {
   VIEW_TEXT,
   defaultGroup,
@@ -233,6 +234,7 @@ export function TasksView({
               selected={selectedTask === t.id}
               badge={mixed}
               hideChat={groupBy === 'chat'}
+              circles={groupBy === 'circle' ? undefined : circles}
               leaving={acts.leaving.has(t.id)}
               onOpen={() => onSelectTask(t.id)}
               onToggleDone={() => acts.toggleDone(t)}
@@ -269,6 +271,15 @@ export function TasksView({
                 {text.hint}
               </div>
             </div>
+            {circle && (
+              <button
+                onClick={() => openCircle(circle.id)}
+                title={`Open the ${circle.name} circle`}
+                className="shrink-0 rounded-md px-2 py-1 text-[12.5px] font-medium text-emerald-400 hover:bg-neutral-900 hover:text-emerald-300"
+              >
+                Open circle ›
+              </button>
+            )}
             <button
               onClick={() => setCreating(true)}
               className="shrink-0 rounded-md border border-emerald-600 bg-emerald-600 px-2.5 py-1 text-[12.5px] font-semibold text-white hover:bg-emerald-700"
