@@ -380,8 +380,11 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				continue
 			}
 
-			// One theme, one direction: the assignee must be right. A theme
-			// that mixes directions is split, the model's direction first.
+			// One theme, one direction: the assignee must be right. A NEW
+			// theme that mixes directions is split, the model's direction
+			// first. Items for an open theme all go to that theme. In a
+			// one-to-one chat the parts join again when they are written
+			// (sameTitleTheme): the first kind wins.
 			order := []string{}
 			if p.Direction == DirOnMe || p.Direction == DirAskedByMe || p.Direction == DirTeamClient {
 				order = append(order, p.Direction)
@@ -391,7 +394,6 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					order = append(order, x)
 				}
 			}
-			explicitUsed := false
 			for _, dir := range order {
 				var gItems []Verified
 				var gPending []Outcome
@@ -445,18 +447,27 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					}
 				}
 
-				// The model's theme_id is used for the group whose direction
-				// matches that theme. Otherwise code may attach by title, but
-				// only inside this chat, same direction, same owner.
+				// The same work stays one theme. When the model names an open
+				// theme, every item goes there, whatever its direction: the
+				// theme keeps the kind and assignee it was made with (the
+				// first kind wins). Live case: Alaa asked me for a scope of
+				// work (on me), a month later I asked him for two contracts
+				// for it (asked by me); the old direction rule made a second
+				// theme with the same title.
 				target := int64(0)
-				if attach != 0 && !explicitUsed {
-					if t, ok := findTheme(known, attach); ok && t.Direction == dir {
+				if attach != 0 {
+					if _, ok := findTheme(known, attach); ok {
 						target = attach
-						explicitUsed = true
 					}
 				}
+				// Otherwise code may attach by title, but only inside this
+				// chat: a near-same title with the same direction and owner,
+				// or the same title (see sameTitleTheme for the group rule).
 				if target == 0 && title != "" {
 					target = similarTheme(known, title, spec.ChatJID, dir, owner)
+				}
+				if target == 0 && title != "" {
+					target = sameTitleTheme(known, title, spec.ChatJID, owner, isGroup)
 				}
 
 				fwd := map[string][2]string{}
@@ -532,6 +543,14 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 				texts = append(texts, v.Task.Title)
 			}
 			themeID := sv.th.AttachTo
+			if themeID == 0 {
+				// Checked again here, because known now holds the themes
+				// this chunk already wrote. In a one-to-one chat a theme the
+				// model gave in two directions stays one theme: the first
+				// part makes it, the next parts join it.
+				themeID = sameTitleTheme(known, sv.th.Title, spec.ChatJID, sv.th.OwnerJID, isGroup)
+				sv.th.AttachTo = themeID
+			}
 			if themeID != 0 && !d.DryRun {
 				if _, err := AppendToTheme(d.Store, meta, sv.th); err != nil {
 					if errors.Is(err, ErrThemeClosed) {
@@ -944,6 +963,56 @@ func similarTheme(known []OpenTheme, title, chatJID, dir, owner string) int64 {
 		}
 	}
 	return best
+}
+
+// sameTitleTheme finds an open theme of this chat with the same title, once
+// case, spaces, marks, punctuation, "ال" and Arabic letter forms are set
+// aside. The direction does not count: one piece of work can be on me and
+// asked by me at different times.
+//
+// In a one-to-one chat there are only two people, so the same title is the
+// same work. In a group the owner must match too: my own "عقد الصيانة" and my
+// request to Ali with the same title are two pieces of work.
+// 0 when there is none.
+func sameTitleTheme(known []OpenTheme, title, chatJID, owner string, isGroup bool) int64 {
+	key := TitleKey(title)
+	if key == "" {
+		return 0
+	}
+	for _, t := range known {
+		if t.ChatJID != chatJID || TitleKey(t.Title) != key {
+			continue
+		}
+		if isGroup && !(t.AssigneeJID == "" && owner == "") && !sameParty(t.AssigneeJID, owner) {
+			continue
+		}
+		return t.ID
+	}
+	return 0
+}
+
+// TitleKey is a title reduced to what makes two titles the same: lower case,
+// no marks or tatweel, one space, no punctuation, no leading "ال", and one
+// form for the Arabic letters people write in more than one way.
+func TitleKey(s string) string {
+	s = normalise(s)
+	s = strings.NewReplacer(
+		"\u0623", "\u0627", "\u0625", "\u0627", "\u0622", "\u0627", "\u0671", "\u0627", // أ إ آ ٱ → ا
+		"\u0629", "\u0647", // ة → ه
+		"\u0649", "\u064a", // ى → ي
+		"\u0624", "\u0648", // ؤ → و
+		"\u0626", "\u064a", // ئ → ي
+	).Replace(s)
+	words := strings.Fields(s)
+	out := make([]string, 0, len(words))
+	for _, w := range words {
+		w = strings.Trim(w, ".,!?:;-_/\u060c\u061f\u061b\u2026()[]{}\"'«»")
+		w = strings.TrimPrefix(w, "\u0627\u0644")
+		if w != "" {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func findTheme(known []OpenTheme, id int64) (OpenTheme, bool) {
