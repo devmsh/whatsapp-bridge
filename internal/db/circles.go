@@ -64,6 +64,7 @@ type CircleMember struct {
 	MemberType string `json:"member_type"`
 	MemberRef  string `json:"member_ref"`
 	AddedAt    int64  `json:"added_at"`
+	Source     string `json:"source,omitempty"` // contacts: manual | auto
 }
 
 // ListCircles returns all circles with their direct member counts and the
@@ -315,79 +316,6 @@ func (s *Store) SuggestForCircle(id int64) ([]MemberSuggestion, string, error) {
 	return out, context, nil
 }
 
-// addParticipantsAsContacts adds one group's participants as contact members of
-// a circle, skipping the account owner and anything already in `has`. The `has`
-// set is updated so callers can batch multiple groups without duplicates.
-func (s *Store) addParticipantsAsContacts(circleID int64, groupJID, ownPhone string, has map[string]bool) int {
-	rows, err := s.DB.Query(`SELECT jid, phone FROM group_participants WHERE group_jid = ?`, groupJID)
-	if err != nil {
-		return 0
-	}
-	defer rows.Close()
-	ownRef := ""
-	if ownPhone != "" {
-		ownRef = ownPhone + "@s.whatsapp.net"
-	}
-	now := time.Now().Unix()
-	added := 0
-	for rows.Next() {
-		var jid, phone string
-		if rows.Scan(&jid, &phone) != nil {
-			continue
-		}
-		ref := jid
-		if phone != "" {
-			ref = phone + "@s.whatsapp.net"
-		}
-		if ref == "" || ref == ownRef || has[ref] {
-			continue
-		}
-		has[ref] = true
-		if _, e := s.DB.Exec(`INSERT OR IGNORE INTO circle_members (circle_id, member_type, member_ref, added_at)
-			VALUES (?,?,?,?)`, circleID, MemberContact, ref, now); e == nil {
-			added++
-		}
-	}
-	return added
-}
-
-// AddGroupParticipantsAsContacts auto-imports a single group's participants into
-// a circle. Called whenever a group is added to a circle.
-func (s *Store) AddGroupParticipantsAsContacts(circleID int64, groupJID, ownPhone string) int {
-	members, _ := s.GetCircleMembers(circleID)
-	has := map[string]bool{}
-	for _, m := range members {
-		if m.MemberType == MemberContact {
-			has[m.MemberRef] = true
-		}
-	}
-	return s.addParticipantsAsContacts(circleID, groupJID, ownPhone, has)
-}
-
-// BackfillGroupContacts imports participants for every group already present in
-// any circle. Used once for groups added before auto-import existed.
-func (s *Store) BackfillGroupContacts(ownPhone string) int {
-	circles, _ := s.ListCircles()
-	total := 0
-	for _, c := range circles {
-		members, _ := s.GetCircleMembers(c.ID)
-		has := map[string]bool{}
-		var groups []string
-		for _, m := range members {
-			switch m.MemberType {
-			case MemberContact:
-				has[m.MemberRef] = true
-			case MemberGroup:
-				groups = append(groups, m.MemberRef)
-			}
-		}
-		for _, g := range groups {
-			total += s.addParticipantsAsContacts(c.ID, g, ownPhone, has)
-		}
-	}
-	return total
-}
-
 // CircleContact is a circle's contact member enriched with how many of the
 // circle's groups they're in, whether they admin any, and their tags.
 type CircleContact struct {
@@ -400,11 +328,30 @@ type CircleContact struct {
 // GetCircleContacts returns the circle's contact members enriched and sorted
 // with admins first, then by how many of the circle's groups they're in.
 func (s *Store) GetCircleContacts(id int64) ([]CircleContact, error) {
-	members, _ := s.GetCircleMembers(id)
+	// The people of a circle: the contacts added by hand, and the people
+	// fully in it by their groups (computed). Auto rows are not used.
+	model, err := s.LoadCircleModel()
+	if err != nil {
+		return []CircleContact{}, err
+	}
 	var refs []string
+	seenRef := map[string]bool{}
+	members, _ := s.GetCircleMembers(id)
 	for _, m := range members {
-		if m.MemberType == MemberContact {
+		if m.MemberType == MemberContact && m.Source == SourceManual && !seenRef[m.MemberRef] {
+			seenRef[m.MemberRef] = true
 			refs = append(refs, m.MemberRef)
+		}
+	}
+	for _, p := range model.People() {
+		if len(p.Manual) > 0 || seenRef[p.Key] {
+			continue
+		}
+		for _, h := range p.Home {
+			if h == id {
+				seenRef[p.Key] = true
+				refs = append(refs, p.Key)
+			}
 		}
 	}
 	if len(refs) == 0 {
@@ -491,8 +438,11 @@ func (s *Store) AddCircleMember(circleID int64, memberType, memberRef string) er
 			return fmt.Errorf("that would create a loop between circles")
 		}
 	}
-	_, err := s.DB.Exec(`INSERT OR IGNORE INTO circle_members (circle_id, member_type, member_ref, added_at)
-		VALUES (?,?,?,?)`, circleID, memberType, memberRef, time.Now().Unix())
+	// Adding by hand makes the row 'manual', also when it was automatic.
+	_, err := s.DB.Exec(`INSERT INTO circle_members (circle_id, member_type, member_ref, added_at, source)
+		VALUES (?,?,?,?,'manual')
+		ON CONFLICT(circle_id, member_type, member_ref) DO UPDATE SET source = 'manual'`,
+		circleID, memberType, memberRef, time.Now().Unix())
 	return err
 }
 
@@ -505,7 +455,7 @@ func (s *Store) RemoveCircleMember(circleID int64, memberType, memberRef string)
 
 // GetCircleMembers returns the direct members of a circle.
 func (s *Store) GetCircleMembers(circleID int64) ([]CircleMember, error) {
-	rows, err := s.DB.Query(`SELECT circle_id, member_type, member_ref, added_at
+	rows, err := s.DB.Query(`SELECT circle_id, member_type, member_ref, added_at, COALESCE(source, 'manual')
 		FROM circle_members WHERE circle_id = ? ORDER BY member_type, added_at`, circleID)
 	if err != nil {
 		return nil, err
@@ -514,7 +464,7 @@ func (s *Store) GetCircleMembers(circleID int64) ([]CircleMember, error) {
 	out := []CircleMember{}
 	for rows.Next() {
 		var m CircleMember
-		if err := rows.Scan(&m.CircleID, &m.MemberType, &m.MemberRef, &m.AddedAt); err != nil {
+		if err := rows.Scan(&m.CircleID, &m.MemberType, &m.MemberRef, &m.AddedAt, &m.Source); err != nil {
 			return out, err
 		}
 		out = append(out, m)
@@ -574,45 +524,4 @@ func (s *Store) circleReaches(from, to int64) bool {
 		rows.Close()
 	}
 	return false
-}
-
-// FlattenCircleChats returns the de-duplicated chat JIDs (groups + contacts)
-// reachable from a circle, descending into nested circles. Loop-safe.
-func (s *Store) FlattenCircleChats(circleID int64) ([]string, error) {
-	jids := []string{}
-	seenJID := map[string]bool{}
-	visited := map[int64]bool{}
-	stack := []int64{circleID}
-	// Every circle-level AI job funnels through here: auto extraction, circle
-	// digests, briefings, exports. Dropping hidden and archived chats at this
-	// one point keeps them out of all of them, so a group you left or a client
-	// you archived never costs another AI run. Membership rows are left alone
-	// — unarchiving brings the chat straight back into the circle.
-	excluded := s.AIExcludedJIDs()
-	for len(stack) > 0 {
-		cur := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if visited[cur] {
-			continue
-		}
-		visited[cur] = true
-		members, err := s.GetCircleMembers(cur)
-		if err != nil {
-			return jids, err
-		}
-		for _, m := range members {
-			switch m.MemberType {
-			case MemberGroup, MemberContact:
-				if !seenJID[m.MemberRef] && !excluded[m.MemberRef] {
-					seenJID[m.MemberRef] = true
-					jids = append(jids, m.MemberRef)
-				}
-			case MemberCircle:
-				if childID, err := strconv.ParseInt(m.MemberRef, 10, 64); err == nil {
-					stack = append(stack, childID)
-				}
-			}
-		}
-	}
-	return jids, nil
 }

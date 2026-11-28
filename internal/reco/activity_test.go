@@ -89,7 +89,8 @@ func TestActivityPicksCircleWithMostSharedPeople(t *testing.T) {
 	f.circle("Beta", "b@g.us")
 	// A new, active group with 1, 2, 4 and a stranger: A has 2 people, B has 1.
 	f.group("new@g.us", "Launch", 1, "1", "2", "4", "9")
-	// A DM with person 3, who is in A's group but not a member contact.
+	// A DM with person 3, who is in A's group but not a member contact. By
+	// the circle model 3 is fully in A, so the DM is already covered.
 	f.msg("3@s.whatsapp.net", 2)
 
 	recs, unc, err := New(f.st).Recommend(ownPhone)
@@ -100,9 +101,8 @@ func TestActivityPicksCircleWithMostSharedPeople(t *testing.T) {
 	if g == nil || g.CircleID != a || g.Shared != 2 {
 		t.Fatalf("group suggestion = %+v, want circle %d with 2 shared", g, a)
 	}
-	d := find(unc, "3@s.whatsapp.net")
-	if d == nil || d.CircleID != a {
-		t.Fatalf("DM suggestion = %+v, want circle %d", d, a)
+	if d := find(unc, "3@s.whatsapp.net"); d != nil {
+		t.Fatalf("a DM of a person fully in a circle is covered, got %+v", d)
 	}
 	if len(recs) == 0 || recs[0].Kind != "activity" {
 		t.Fatalf("activity recs must rank first: %+v", recs)

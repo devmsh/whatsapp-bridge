@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"whatsapp-bridge-v2/internal/circlecls"
 	"whatsapp-bridge-v2/internal/db"
 	"whatsapp-bridge-v2/internal/llmlog"
 )
@@ -26,6 +27,9 @@ type Deps struct {
 	// DryRun reads and asks, but writes nothing. The evaluation command uses it
 	// to measure a model without filling the task list with its mistakes.
 	DryRun bool
+	// Circles picks a circle for a new task when the sure rules say nothing
+	// (see internal/circlecls). nil: such a task stays unclassified.
+	Circles circlecls.Classifier
 }
 
 type RunSpec struct {
@@ -611,7 +615,7 @@ func Run(ctx context.Context, d Deps, spec RunSpec, progress func(string)) (Resu
 					dryID--
 					themeID = dryID
 				} else {
-					task, err := PersistTheme(d.Store, meta, sv.th)
+					task, err := PersistTheme(ctx, d.Store, d.Circles, meta, sv.th)
 					if err != nil {
 						say("could not save %q, stopping here: %v", sv.th.Title, err)
 						writeFailed = true

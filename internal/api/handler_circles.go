@@ -87,8 +87,8 @@ func (s *Server) handleCircleRecommendations(w http.ResponseWriter, r *http.Requ
 const maxActivityRecs = 10
 
 // handleRecApply adds a suggestion's members to a circle the user picked:
-// the suggested one, or any other ("Add to circle…"). A group also brings
-// its people in as contacts, like a manual add. The suggestion is then
+// the suggested one, or any other ("Add to circle…"). A group does not
+// bring its people in: their circle is computed from the groups. The suggestion is then
 // dismissed, so it does not come back. An activity suggestion is not
 // dismissed: once its chat is in a circle it stops showing by itself, and
 // if the chat is taken out again it may be suggested again.
@@ -119,7 +119,7 @@ func (s *Server) handleRecApply(w http.ResponseWriter, r *http.Request) {
 			add = append(add, db.NewMember{Type: m.Type, Ref: m.Ref})
 		}
 	}
-	added, err := s.store.AddMembers(req.CircleID, add, s.ownPhone())
+	added, err := s.store.AddMembers(req.CircleID, add)
 	if err != nil {
 		jsonError(w, 500, err.Error())
 		return
@@ -324,7 +324,7 @@ func (s *Server) handleCircleForMember(w http.ResponseWriter, r *http.Request) {
 
 // handleCircleByID handles /api/v2/circles/{id} and sub-paths {id}/members,
 // {id}/chats, {id}/contacts, {id}/suggestions, {id}/extract, {id}/export,
-// {id}/digest.
+// {id}/digest, {id}/merge, {id}/home.
 func (s *Server) handleCircleByID(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v2/circles/")
 	parts := strings.SplitN(path, "/", 2)
@@ -355,6 +355,8 @@ func (s *Server) handleCircleByID(w http.ResponseWriter, r *http.Request) {
 		s.handleCircleDigest(w, r, id)
 	case "merge":
 		s.handleCircleMerge(w, r, id)
+	case "home":
+		s.handleCircleHome(w, r, id)
 	default:
 		s.handleCircleEntity(w, r, id)
 	}
@@ -503,10 +505,8 @@ func (s *Server) handleCircleMembers(w http.ResponseWriter, r *http.Request, id 
 				jsonError(w, 400, err.Error())
 				return
 			}
-			// Adding a group automatically pulls its participants in as contacts.
-			if req.MemberType == "group" {
-				s.store.AddGroupParticipantsAsContacts(id, req.MemberRef, s.ownPhone())
-			}
+			// A group no longer pulls its people in as contacts: which
+			// circle a person is in is computed from the groups.
 		} else {
 			if err := s.store.RemoveCircleMember(id, req.MemberType, req.MemberRef); err != nil {
 				jsonError(w, 500, err.Error())

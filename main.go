@@ -36,20 +36,6 @@ func main() {
 	// Register event handlers
 	wa.RegisterHandlers(client)
 
-	// One-time backfill: pull participants of groups already in circles in as
-	// contacts (group members added before auto-import existed). Future group
-	// adds are handled automatically by the API layer.
-	if v, _, _ := store.GetSyncState("circle_contact_backfill_v1"); v == "" {
-		ownPhone := ""
-		if client.WA.Store.ID != nil {
-			ownPhone = client.WA.Store.ID.User
-		}
-		if n := store.BackfillGroupContacts(ownPhone); n > 0 {
-			fmt.Printf("Backfilled %d circle contacts from group members\n", n)
-		}
-		store.PutSyncState("circle_contact_backfill_v1", "done")
-	}
-
 	// Media auto-download policy: env defaults, overridden by any GUI choice
 	// persisted in the DB.
 	client.InitMediaPolicy(wa.MediaPolicy{

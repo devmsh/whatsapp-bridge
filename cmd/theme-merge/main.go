@@ -260,6 +260,17 @@ func result(set []theme) theme {
 
 // merge moves everything of dups into keep and writes keep's new fields.
 func merge(tx *sql.Tx, keep theme, dups []theme) error {
+	// Keep how each link was made: a computed link must stay removable by a
+	// recompute, and a pin must stay a pin. An old database has no source
+	// column yet.
+	circles := `INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at)
+			 SELECT ?1, circle_id, added_at FROM task_circles WHERE task_id = ?2`
+	var n int
+	tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('task_circles') WHERE name = 'source'`).Scan(&n)
+	if n > 0 {
+		circles = `INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at, source, confidence)
+			 SELECT ?1, circle_id, added_at, source, confidence FROM task_circles WHERE task_id = ?2`
+	}
 	for _, d := range dups {
 		stmts := []string{
 			// An origin of the merged theme is one item of the kept one.
@@ -267,8 +278,7 @@ func merge(tx *sql.Tx, keep theme, dups []theme) error {
 			 SELECT ?1, chat_jid, message_id,
 			        CASE role WHEN 'origin' THEN '` + extract.RoleEvidence + `' ELSE role END, added_at
 			 FROM task_messages WHERE task_id = ?2`,
-			`INSERT OR IGNORE INTO task_circles (task_id, circle_id, added_at)
-			 SELECT ?1, circle_id, added_at FROM task_circles WHERE task_id = ?2`,
+			circles,
 			`UPDATE tasks SET parent_id = ?1 WHERE parent_id = ?2`,
 			`UPDATE meeting_items SET task_id = ?1 WHERE task_id = ?2`,
 			`DELETE FROM tasks WHERE id = ?2`,
