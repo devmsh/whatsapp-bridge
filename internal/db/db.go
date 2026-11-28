@@ -115,6 +115,15 @@ func NewStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("seed client chats: %w", err)
 	}
 
+	// Model error text saved as a purpose or a briefing (older builds did
+	// this). Runs every start; it changes nothing once the rows are clean.
+	if p, d, err := ClearModelErrors(sqlDB); err != nil {
+		sqlDB.Close()
+		return nil, fmt.Errorf("clear model errors: %w", err)
+	} else if p+d > 0 {
+		fmt.Printf("db: cleared model error text from %d profiles and %d briefings\n", p, d)
+	}
+
 	st := &Store{DB: sqlDB}
 	if err := st.backfillTaskKinds(); err != nil {
 		sqlDB.Close()

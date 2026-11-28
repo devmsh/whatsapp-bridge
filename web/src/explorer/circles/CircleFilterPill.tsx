@@ -11,12 +11,15 @@ export function CircleFilterPill({
   value,
   onChange,
   only,
+  what = 'chats',
 }: {
   circles: Circle[]
   value: number | null
   onChange: (id: number | null) => void
   /** Show only these circles in the tree (and the parents above them). */
   only?: Set<number>
+  /** What the filter shows, for the hints: "chats", "meetings"... */
+  what?: string
 }) {
   const [open, setOpen] = useState(false)
   const btnRef = useRef<HTMLButtonElement>(null)
@@ -35,7 +38,7 @@ export function CircleFilterPill({
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        title={picked ? `Only chats in ${picked.name}` : 'Show the chats of one circle'}
+        title={picked ? `Only ${what} in ${picked.name}` : `Show the ${what} of one circle`}
         className={
           'flex shrink-0 items-center gap-1.5 rounded-full py-1 text-xs font-medium transition ' +
           (active ? 'bg-[#d9fdd3] ps-2.5 pe-6 text-[#017561]' : 'bg-neutral-800 px-3 text-neutral-400 hover:bg-neutral-700')
@@ -91,7 +94,7 @@ export function CircleFilterPill({
               }}
               onEscape={close}
               autoFocus
-              label="Filter chats by circle"
+              label={`Filter ${what} by circle`}
               emptyText="No circles yet."
             />
           </div>

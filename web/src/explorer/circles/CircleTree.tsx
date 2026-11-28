@@ -137,8 +137,15 @@ export function CircleTree({
       .recentCircles()
       .then((ids) => !cancel && setRecent(ids))
       .catch(() => {})
+    // A circle home that opens records the visit and sends the new list.
+    function onRecent(e: Event) {
+      const ids = (e as CustomEvent<number[]>).detail
+      if (Array.isArray(ids)) setRecent(ids)
+    }
+    window.addEventListener('wa.circles-recent', onRecent)
     return () => {
       cancel = true
+      window.removeEventListener('wa.circles-recent', onRecent)
     }
   }, [showRecent])
 
@@ -216,8 +223,8 @@ export function CircleTree({
   function pick(c: Circle) {
     if (disabled?.has(c.id) || busy?.has(c.id)) return
     if (mode === 'navigate' && recordRecent) {
+      // Shown at once. The circle home that opens saves the visit.
       setRecent((r) => [c.id, ...r.filter((x) => x !== c.id)].slice(0, 5))
-      api.pushRecentCircle(c.id).then(setRecent).catch(() => {})
     }
     onSelect(c.id)
   }

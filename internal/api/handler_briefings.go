@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"whatsapp-bridge-v2/internal/db"
 )
 
 // A Briefing is what the UI renders. The bridge precomputes all the structured
@@ -287,9 +289,12 @@ func (s *Server) enrichBriefing(p *briefingPayload) *briefingPayload {
 	if line := lastJSONLine(out); line != nil {
 		json.Unmarshal(line, &res)
 	}
-	p.Summary = res.Summary
+	// A model error is not a summary: leave it empty.
+	if !db.IsModelError(res.Summary) {
+		p.Summary = res.Summary
+	}
 	for i := range p.SignalChats {
-		if n, ok := res.SignalSummaries[p.SignalChats[i].JID]; ok {
+		if n, ok := res.SignalSummaries[p.SignalChats[i].JID]; ok && !db.IsModelError(n) {
 			p.SignalChats[i].Narrative = strings.TrimSpace(n)
 		}
 	}

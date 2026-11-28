@@ -45,7 +45,7 @@ export function ChatCircles({
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="shrink-0 rounded px-1 text-xs text-emerald-600 transition hover:text-emerald-700 hover:underline"
+        className="shrink-0 rounded px-1 text-xs text-emerald-700 transition hover:underline [[data-theme=dark]_&]:text-emerald-400"
         title="Add this chat to circles or take it out"
       >
         Edit circles

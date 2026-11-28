@@ -43,6 +43,12 @@ type Panel =
 
 type TaskTab = 'on_me' | 'asked_by_me' | 'team_client'
 
+// sameUser: two JIDs are the same person (the device part is left out).
+function sameUser(a: string, b: string): boolean {
+  const u = (j: string) => j.split('@')[0].split(':')[0]
+  return !!a && !!b && u(a) === u(b)
+}
+
 // ago: "5 min ago", "3 h ago", "yesterday", "4 days ago".
 function ago(ts: number): string {
   if (!ts) return ''
@@ -203,6 +209,15 @@ export function CircleHome({
     setBriefNote('')
   }, [circleId])
 
+  // Opening a circle home is a visit: it goes first in the tree's "Recent"
+  // group (saved on the server, so the mac app and the web agree).
+  useEffect(() => {
+    api
+      .pushRecentCircle(circleId)
+      .then((ids) => window.dispatchEvent(new CustomEvent('wa.circles-recent', { detail: ids })))
+      .catch(() => {})
+  }, [circleId])
+
   const load = useCallback(() => {
     return api
       .circleHome(circleId, subs)
@@ -348,6 +363,17 @@ export function CircleHome({
 
   const acts = useTaskActions(home?.tasks || EMPTY, reload)
   const taskById = useMemo(() => new Map((home?.tasks || []).map((t) => [t.id, t])), [home])
+  // remindTarget is the person to remind for a task I asked for: the
+  // assignee, or (no assignee yet) the other side of the DM it came from.
+  // null for my own tasks.
+  const remindTarget = (t: Task): { name: string; jid: string } | null => {
+    if (t.kind !== 'asked_by_me' && t.kind !== 'team_client') return null
+    if (t.assignee_jid)
+      return isMine(t.assignee_jid, me) ? null : { name: t.owner_name || nameMap.get(t.assignee_jid) || 'them', jid: t.assignee_jid }
+    const c = t.origin_chat_jid
+    if (c && !c.endsWith('@g.us') && !isMine(c, me)) return { name: nameMap.get(c) || 'them', jid: c }
+    return null
+  }
   const kindOf = (t: Task): TaskTab => (t.kind === '' ? 'on_me' : t.kind)
   const openTasks = acts.view
     .filter((t) => (isOpen(t) && t.review_status !== 'rejected') || acts.linger.has(t.id))
@@ -452,7 +478,7 @@ export function CircleHome({
             circle && (
               <p className="mt-0.5 text-sm text-neutral-400">
                 No purpose yet.{' '}
-                <button onClick={() => setTab('settings')} className="font-medium text-emerald-600 hover:underline">
+                <button onClick={() => setTab('settings')} className="font-medium text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400">
                   Add one line
                 </button>
               </p>
@@ -541,7 +567,7 @@ export function CircleHome({
             <span className="text-neutral-500" aria-hidden>
               ·
             </span>
-            <button onClick={refreshBriefing} className="font-medium text-emerald-600 hover:underline">
+            <button onClick={refreshBriefing} className="font-medium text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400">
               Refresh
             </button>
             {digest && (
@@ -549,7 +575,7 @@ export function CircleHome({
                 <span className="text-neutral-500" aria-hidden>
                   ·
                 </span>
-                <button onClick={() => showPanel({ kind: 'briefing' })} className="font-medium text-emerald-600 hover:underline">
+                <button onClick={() => showPanel({ kind: 'briefing' })} className="font-medium text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400">
                   Read briefing
                 </button>
               </>
@@ -600,10 +626,14 @@ export function CircleHome({
       badge = n.kind === 'overdue' ? 'Overdue' : 'Due today'
       cls = n.kind === 'overdue' ? RED_BADGE : 'bg-amber-500/15 text-amber-700 [[data-theme=dark]_&]:text-amber-300'
       const late = t?.due_at ? Math.max(1, Math.floor((Date.now() / 1000 - t.due_at) / 86400)) : 0
-      meta = [n.kind === 'overdue' && late ? `${late} day${late === 1 ? '' : 's'} late` : 'Today', kindText].filter(Boolean).join(' · ')
-      if (t && t.kind !== 'on_me' && t.kind !== '' && t.assignee_jid && !isMine(t.assignee_jid, me))
+      meta = [kindText, n.kind === 'overdue' && late ? `${late} day${late === 1 ? '' : 's'} late` : 'Today'].filter(Boolean).join(' · ')
+      // A task I asked someone else for: "Remind" them (the mockup). The
+      // person is the assignee, or, with no assignee yet, the other side of
+      // the DM the task came from.
+      const who = t ? remindTarget(t) : null
+      if (who)
         action = (
-          <button className={btn} onClick={() => setRemind({ name: t.owner_name || 'them', jid: t.assignee_jid })}>
+          <button className={btn} onClick={() => setRemind(who)}>
             Remind
           </button>
         )
@@ -812,7 +842,7 @@ export function CircleHome({
       {sectionTitle(
         'Tasks',
         `${home.counts.open_tasks.total} open`,
-        <button onClick={() => onOpenCircleTasks(circleId)} className="text-sm font-medium text-emerald-600 hover:underline">
+        <button onClick={() => onOpenCircleTasks(circleId)} className="text-sm font-medium text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400">
           Open in Tasks
         </button>,
       )}
@@ -854,7 +884,7 @@ export function CircleHome({
             </>
           )}{' '}
           {unsorted.n === 1 ? 'is' : 'are'} not sorted into a circle yet.{' '}
-          <button onClick={onOpenTasksPage} className="font-medium text-emerald-600 hover:underline">
+          <button onClick={onOpenTasksPage} className="font-medium text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400">
             Sort them
           </button>
         </div>
@@ -1025,7 +1055,7 @@ export function CircleHome({
           acts.reject(t)
           setPanel(null)
         }}
-        onRemind={(t) => setRemind({ name: t.owner_name || 'them', jid: t.assignee_jid })}
+        onRemind={(t) => setRemind(remindTarget(t) || { name: t.owner_name || 'them', jid: t.assignee_jid })}
       />
     )
   } else if (panel?.kind === 'meeting') {
@@ -1063,7 +1093,7 @@ export function CircleHome({
   }
 
   const remindTasks = remind
-    ? (home?.tasks || []).filter((t) => isOpen(t) && t.kind !== 'on_me' && t.assignee_jid === remind.jid)
+    ? (home?.tasks || []).filter((t) => isOpen(t) && sameUser(remindTarget(t)?.jid || '', remind.jid))
     : []
   const remindDM = remind ? dmFor(remind.jid, contacts, chats) : ''
 
@@ -1076,7 +1106,7 @@ export function CircleHome({
           {!home && failed && (
             <div className="py-10 text-center text-sm text-neutral-400">
               Could not load this circle.{' '}
-              <button onClick={() => void load()} className="text-emerald-600 hover:underline">
+              <button onClick={() => void load()} className="text-emerald-700 hover:underline [[data-theme=dark]_&]:text-emerald-400">
                 Try again
               </button>
             </div>

@@ -171,7 +171,10 @@ export function MessageBubble({
     ) : null
 
   return (
-    <div className={'group/row flex items-end gap-2 ' + (mine ? 'justify-end' : 'justify-start')}>
+    // In a narrow chat (the circle side panel, a "chat" container under
+    // 560px) the hover actions float above the row, so the bubble keeps the
+    // width. A full-width chat looks the same as before.
+    <div className={'group/row flex items-end gap-2 @max-[560px]/chat:relative ' + (mine ? 'justify-end' : 'justify-start')}>
       {showAvatarSlot && (
         firstInGroup ? (
           <ChatAvatar jid={msg.sender} title={senderFull} size={28} clickable />
@@ -205,7 +208,7 @@ export function MessageBubble({
           // WA bubble: 7.5px radius + 1px shadow (see .wa-bubble), with a
           // tail only on the first message of a run so a burst reads as one
           // block. Colours come from the sampled bubble tokens.
-          'group wa-bubble max-w-[78%] px-[9px] py-[6px] text-[14.2px] leading-[19px] transition ' +
+          'group wa-bubble max-w-[78%] @max-[560px]/chat:max-w-[88%] px-[9px] py-[6px] text-[14.2px] leading-[19px] transition ' +
           (mine
             ? 'wa-bubble-out' + (firstInGroup ? ' wa-tail-out' : '')
             : 'wa-bubble-in' + (firstInGroup ? ' wa-tail-in' : '')) +
@@ -511,10 +514,23 @@ function BubbleActions({
 
   // Always-visible cluster while the picker is open — otherwise it fades out
   // the moment you move the cursor toward the popover.
-  const visibility = pickerOpen ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100'
+  // In a narrow chat the cluster floats over the message above, so when it
+  // is hidden it must also be "invisible": an element with opacity 0 still
+  // takes clicks and hover.
+  const visibility = pickerOpen
+    ? 'opacity-100'
+    : 'opacity-0 group-hover/row:opacity-100 @max-[560px]/chat:invisible @max-[560px]/chat:group-hover/row:visible'
 
   return (
-    <div ref={wrapRef} className={`relative flex shrink-0 items-center gap-1 ${visibility} transition`}>
+    <div
+      ref={wrapRef}
+      className={
+        `relative flex shrink-0 items-center gap-1 ${visibility} transition ` +
+        // Narrow chat: out of the row, above the bubble (see the row note).
+        '@max-[560px]/chat:absolute @max-[560px]/chat:bottom-full @max-[560px]/chat:z-10 ' +
+        (side === 'left' ? '@max-[560px]/chat:end-0' : '@max-[560px]/chat:start-0')
+      }
+    >
       {onReply && <ReplyButton onClick={onReply} />}
       {onReact && (
         <button

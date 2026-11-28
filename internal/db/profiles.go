@@ -91,6 +91,23 @@ func (s *Store) SaveProfileResult(entityType, ref, description, status, errMsg s
 	return err
 }
 
+// SaveProfileError marks a failed run. It keeps the old description and
+// generated_at, so a good purpose is not wiped by one model error (for
+// example a rate limit). Only status, error and updated_at change. A new row
+// starts with an empty description.
+func (s *Store) SaveProfileError(entityType, ref, errMsg string, msgCount int) error {
+	now := time.Now().Unix()
+	_, err := s.DB.Exec(`INSERT INTO entity_profiles
+		(entity_type, entity_ref, description, source, msg_count_at_gen, status, error, generated_at, updated_at)
+		VALUES (?,?,'','auto',?,?,?,?,?)
+		ON CONFLICT(entity_type, entity_ref) DO UPDATE SET
+			status = excluded.status,
+			error = excluded.error,
+			updated_at = excluded.updated_at`,
+		entityType, ref, msgCount, ProfileError, errMsg, now, now)
+	return err
+}
+
 // SaveProfileManual stores a human-edited description (pinned source='manual').
 func (s *Store) SaveProfileManual(entityType, ref, description string) error {
 	now := time.Now().Unix()
@@ -215,6 +232,13 @@ func workingDaysAgoUnix(n int) int64 {
 
 // ProfileStaleCutoff is the generated_at boundary for the 7-working-day refresh.
 func ProfileStaleCutoff() int64 { return workingDaysAgoUnix(7) }
+
+// ProfileErrorRetryAfter is how long a failed profile waits before the
+// refresh scan tries it again.
+const ProfileErrorRetryAfter = time.Hour
+
+// ProfileErrorRetryCutoff is the updated_at boundary for that retry.
+func ProfileErrorRetryCutoff() int64 { return time.Now().Add(-ProfileErrorRetryAfter).Unix() }
 
 // CountProfilesByStatus returns aggregate counts for the dashboard.
 func (s *Store) CountProfilesByStatus() (ProfileStats, error) {
