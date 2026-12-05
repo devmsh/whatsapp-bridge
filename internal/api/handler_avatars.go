@@ -51,24 +51,9 @@ func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// We refuse to fetch for hidden chats — keep hidden content fully offline.
-	// Dual-identity check: hidden_chats may have the phone form while the
-	// avatar request uses the LID form (or vice-versa). Match both so a
-	// phone-hidden chat can't leak its avatar via its LID twin.
-	if !s.isUnlocked(r) {
-		isHidden := s.store.IsChatHidden(rawJID)
-		if !isHidden && s.client != nil {
-			if lid := s.client.ResolveLIDForJID(rawJID); lid != "" && s.store.IsChatHidden(lid) {
-				isHidden = true
-			} else if pn := s.client.ResolvePhoneForLID(rawJID); pn != "" && s.store.IsChatHidden(pn) {
-				isHidden = true
-			}
-		}
-		if isHidden {
-			http.NotFound(w, r)
-			return
-		}
-	}
+	// Hidden chats still get their avatar (user decision, 2026-12-06): hiding a chat hides its
+	// messages and its place in the chat list, not the person's profile picture. Other apps
+	// (for example the meeting helper's contact picker) need the photo to show who someone is.
 	refresh := r.URL.Query().Get("refresh") == "1"
 
 	avPath := s.avatarPath(rawJID)
