@@ -176,3 +176,100 @@ func TestAutoRepliesEndpoints(t *testing.T) {
 		t.Fatalf("bad id = %d", code)
 	}
 }
+
+// TestAutoFireRecoversPanic: a panic in the work for one trigger is stopped,
+// the work lock is free again, and the trigger is logged as "failed".
+func TestAutoFireRecoversPanic(t *testing.T) {
+	s, st := tasksServer(t)
+	a := newAutoReplier(s)
+	a.runFn = func(string, *db.Message) { panic("boom") }
+	m := &db.Message{ID: "P1", ChatJID: tSami, Content: "hi", Timestamp: time.Now().Unix()}
+	a.latest[tSami] = m
+
+	a.fire(tSami, m) // must not crash the test
+
+	if !a.work.TryLock() {
+		t.Fatal("work lock is still held after the panic")
+	}
+	a.work.Unlock()
+	rows, _ := st.ListAutoReplies(false, 10)
+	if len(rows) != 1 || rows[0].Status != db.AutoReplyFailed || !strings.Contains(rows[0].Reason, "boom") {
+		t.Fatalf("log after panic: %+v", rows)
+	}
+
+	// a panic inside onMessage is stopped too
+	a.safeOnMessage(&db.Message{ID: "P2", ChatJID: tSami})
+}
+
+// TestAutoNewMessageBeforeSend: a new message from the other person before
+// the send means no send, no log row, and a new timer for the newest message.
+func TestAutoNewMessageBeforeSend(t *testing.T) {
+	s, st := tasksServer(t)
+	st.SetAutoReplyEnabled(true)
+	on := true
+	st.UpdateChatStyle(tSami, db.StylePersonPatch{AutoReply: &on})
+	a := newAutoReplier(s)
+	now := time.Now().Unix()
+	trig := &db.Message{ID: "T1", ChatJID: tSami, Timestamp: now - 60}
+	draft := &DraftResult{Drafts: []Draft{{Text: "تمام", Warnings: []style.Warning{}}}}
+
+	// nothing new: OK to send
+	if !a.okToSend(tSami, trig, draft) {
+		t.Fatal("should be OK to send when nothing changed")
+	}
+
+	// a new incoming message in the DB
+	st.DB.Exec(`INSERT INTO messages (id, chat_jid, sender, content, timestamp, is_from_me) VALUES (?,?,?,?,?,0)`,
+		"T2", tSami, tSami, "are you there?", now)
+	if a.okToSend(tSami, trig, draft) {
+		t.Fatal("must not send when a new message came in")
+	}
+	a.mu.Lock()
+	tm, latest := a.timers[tSami], a.latest[tSami]
+	a.mu.Unlock()
+	if tm == nil || latest == nil || latest.ID != "T2" {
+		t.Fatalf("timer not re-armed for the newest message: %v %+v", tm, latest)
+	}
+	tm.Stop()
+	if rows, _ := st.ListAutoReplies(false, 10); len(rows) != 0 {
+		t.Fatalf("no log row expected: %+v", rows)
+	}
+
+	// a newer message that onMessage already armed (in memory) also stops the send
+	a2 := newAutoReplier(s)
+	a2.latest[tSami] = &db.Message{ID: "T3", ChatJID: tSami, Timestamp: now + 1}
+	trig2 := &db.Message{ID: "T2", ChatJID: tSami, Timestamp: now + 5}
+	if a2.okToSend(tSami, trig2, draft) {
+		t.Fatal("must not send when a newer trigger is armed")
+	}
+
+	// the chat was archived during the draft: no send
+	a3 := newAutoReplier(s)
+	trig3 := &db.Message{ID: "T9", ChatJID: tSami, Timestamp: now + 10}
+	st.DB.Exec(`INSERT OR REPLACE INTO chats (jid, name, is_archived) VALUES (?, 'Sami', 1)`, tSami)
+	if a3.okToSend(tSami, trig3, draft) {
+		t.Fatal("must not send to an archived chat")
+	}
+}
+
+// TestAutoRepliesSeenSkipsHidden: "seen" never touches rows of a hidden
+// chat while it is locked.
+func TestAutoRepliesSeenSkipsHidden(t *testing.T) {
+	s, st := tasksServer(t)
+	hidden := "secret@s.whatsapp.net"
+	st.HideChat(hidden)
+	idH, _, _ := st.InsertAutoReply(db.AutoReply{ChatJID: hidden, TriggerMsgID: "H1", Status: db.AutoReplyLeft})
+	st.InsertAutoReply(db.AutoReply{ChatJID: tSami, TriggerMsgID: "S1", Status: db.AutoReplyLeft})
+
+	if code := call(t, s.handleAutoReplies, "POST", "/api/v2/auto-replies/"+strconv.FormatInt(idH, 10)+"/seen", nil, nil); code != http.StatusForbidden {
+		t.Fatalf("seen on hidden row = %d", code)
+	}
+	if code := call(t, s.handleAutoReplies, "POST", "/api/v2/auto-replies/99999/seen", nil, nil); code != http.StatusNotFound {
+		t.Fatalf("seen on missing row = %d", code)
+	}
+	call(t, s.handleAutoReplies, "POST", "/api/v2/auto-replies/all/seen", nil, nil)
+	rows, _ := st.ListAutoReplies(true, 10)
+	if len(rows) != 1 || rows[0].ChatJID != hidden {
+		t.Fatalf("only the hidden row should stay unseen: %+v", rows)
+	}
+}

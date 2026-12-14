@@ -62,7 +62,8 @@ export function DraftRepliesPopover({
   onClose,
 }: {
   jid: string
-  // Timestamp (unix seconds) of the newest message loaded in the thread.
+  // Timestamp (unix seconds) of the newest incoming message loaded in the
+  // thread. My own messages do not make the drafts stale.
   newestTs: number
   onPick: (text: string, quoteMsgId: string) => void
   onClose: () => void
@@ -77,10 +78,23 @@ export function DraftRepliesPopover({
   const [remember, setRemember] = useState(false)
   const [voice, setVoice] = useState<VoiceState | null>(null)
 
+  // A voice note made but not sent is deleted on "Draft again", on close,
+  // and before a new "Voice" click.
+  const pendingVoice = useRef<string | null>(null)
+  // voiceSeq: a voice note that arrives after the user moved on is deleted.
+  const voiceSeq = useRef(0)
+  const dropVoice = useCallback(() => {
+    voiceSeq.current++
+    const id = pendingVoice.current
+    pendingVoice.current = null
+    if (id) api.deleteVoicePreview(id).catch(() => {})
+  }, [])
+
   const load = useCallback(
     (body?: DraftRequest) => {
       setLoading(true)
       setError(null)
+      dropVoice()
       setVoice(null)
       api
         .draftReplies(jid, body)
@@ -88,7 +102,7 @@ export function DraftRepliesPopover({
         .catch((e) => setError((e as Error).message))
         .finally(() => setLoading(false))
     },
-    [jid],
+    [jid, dropVoice],
   )
 
   useEffect(() => {
@@ -103,17 +117,24 @@ export function DraftRepliesPopover({
     api.globalStyle().then(setGlobal).catch(() => {})
   }, [jid, load])
 
-  // A voice note made but not sent is deleted when the panel closes.
-  const pendingVoice = useRef<string | null>(null)
   useEffect(() => {
     pendingVoice.current = voice?.preview && !voice.sent ? voice.preview.id : null
   }, [voice])
-  useEffect(
-    () => () => {
-      if (pendingVoice.current) api.deleteVoicePreview(pendingVoice.current).catch(() => {})
-    },
-    [],
-  )
+  useEffect(() => () => dropVoice(), [dropVoice])
+
+  const close = useCallback(() => {
+    dropVoice()
+    onClose()
+  }, [dropVoice, onClose])
+
+  // Escape closes the panel.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [close])
 
   function redraft() {
     const text = instruction.trim()
@@ -125,12 +146,20 @@ export function DraftRepliesPopover({
   }
 
   async function makeVoice(index: number, d: StyleDraft) {
-    if (voice?.preview && !voice.sent) api.deleteVoicePreview(voice.preview.id).catch(() => {})
+    dropVoice()
+    const seq = voiceSeq.current
     setVoice({ index, busy: true, error: '', preview: null, sent: false })
     try {
       const preview = await api.makeVoicePreview(jid, d.text)
+      if (seq !== voiceSeq.current) {
+        // The user moved on while it was made: do not keep it.
+        api.deleteVoicePreview(preview.id).catch(() => {})
+        return
+      }
+      pendingVoice.current = preview.id
       setVoice({ index, busy: false, error: '', preview, sent: false })
     } catch (e) {
+      if (seq !== voiceSeq.current) return
       setVoice({ index, busy: false, error: (e as Error).message, preview: null, sent: false })
     }
   }
@@ -146,10 +175,8 @@ export function DraftRepliesPopover({
     }
   }
 
-  async function cancelVoice() {
-    if (voice?.preview && !voice.sent) {
-      await api.deleteVoicePreview(voice.preview.id).catch(() => {})
-    }
+  function cancelVoice() {
+    dropVoice()
     setVoice(null)
   }
 
@@ -162,7 +189,7 @@ export function DraftRepliesPopover({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
-      onClick={onClose}
+      onClick={close}
     >
       <div
         className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-y-auto rounded-2xl border border-neutral-800 bg-neutral-950 p-4"
@@ -171,7 +198,7 @@ export function DraftRepliesPopover({
         <div className="mb-3 flex items-center justify-between">
           <div className="text-sm font-semibold">✨ Reply in my style</div>
           <button
-            onClick={onClose}
+            onClick={close}
             className="rounded-lg border border-neutral-700 px-2 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
           >
             Close
@@ -269,7 +296,7 @@ export function DraftRepliesPopover({
                 </button>
               ))}
               <button
-                onClick={onClose}
+                onClick={close}
                 className="rounded-md px-2 py-1 text-amber-300/80 hover:text-amber-100"
               >
                 Don&apos;t reply
@@ -531,6 +558,9 @@ function PersonRow({
               className="h-4 w-4 accent-emerald-500"
             />
           </label>
+          <p className="-mt-1 text-neutral-500">
+            Kept out of bulk replies. Auto reply still works if you switch it on here.
+          </p>
           <label className="flex items-center justify-between gap-2">
             <span className="text-neutral-400">Auto reply</span>
             <input

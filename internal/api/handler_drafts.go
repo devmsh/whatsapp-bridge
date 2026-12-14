@@ -159,11 +159,6 @@ func (s *Server) DraftInMyStyle(ctx context.Context, jid string, opt DraftOption
 		opt.Mode = DraftModeSuggest
 	}
 	opt.Instruction = strings.TrimSpace(opt.Instruction)
-	if opt.Remember && opt.Instruction != "" {
-		if _, err := s.store.AddStyleCorrection(jid, opt.Instruction); err != nil {
-			return res, err
-		}
-	}
 
 	isGroup := strings.HasSuffix(jid, "@g.us")
 	kind, entityType := "contact", db.ProfileContact
@@ -212,6 +207,13 @@ func (s *Server) DraftInMyStyle(ctx context.Context, jid string, opt DraftOption
 	out, err := s.callDraftAgent(ctx, input)
 	if err != nil {
 		return res, err
+	}
+	// Save the correction only now: when the agent call fails, the user
+	// tries again, and the same correction must not be saved twice.
+	if opt.Remember && opt.Instruction != "" {
+		if _, err := s.store.AddStyleCorrection(jid, opt.Instruction); err != nil {
+			return res, err
+		}
 	}
 	maxDrafts := 3
 	if opt.Mode == DraftModeAuto {

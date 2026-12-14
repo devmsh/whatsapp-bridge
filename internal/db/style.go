@@ -369,3 +369,32 @@ func (s *Store) HasMyMessageSince(chatJIDs []string, ts int64) bool {
 	}
 	return false
 }
+
+// LatestIncomingAfter returns the newest message from someone else in one of
+// these chats with a time after ts, or nil. Edits and deleted messages do not
+// count. Pass every JID form of the chat. The auto reply worker uses it to
+// see a new message that came while it was drafting.
+func (s *Store) LatestIncomingAfter(chatJIDs []string, ts int64) *Message {
+	var best *Message
+	for _, jid := range chatJIDs {
+		if jid == "" {
+			continue
+		}
+		var m Message
+		err := s.DB.QueryRow(`SELECT id, chat_jid, content, timestamp FROM messages
+			WHERE chat_jid = ? AND is_from_me = 0 AND is_deleted = 0 AND is_edit = 0 AND timestamp > ?
+			ORDER BY timestamp DESC LIMIT 1`, jid, ts).Scan(&m.ID, &m.ChatJID, &m.Content, &m.Timestamp)
+		if err == nil && (best == nil || m.Timestamp > best.Timestamp) {
+			mm := m
+			best = &mm
+		}
+	}
+	return best
+}
+
+// AutoReplyChat returns the chat JID of one log row ("" when there is no row).
+func (s *Store) AutoReplyChat(id int64) string {
+	var jid string
+	s.DB.QueryRow(`SELECT chat_jid FROM auto_replies WHERE id = ?`, id).Scan(&jid)
+	return jid
+}

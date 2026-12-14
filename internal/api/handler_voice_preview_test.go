@@ -157,3 +157,38 @@ func TestVoiceAudioTags(t *testing.T) {
 		t.Fatal("audio tags rule is wrong")
 	}
 }
+
+// TestVoicePreviewClaim: only one send can claim a preview; a failed send
+// gives it back. A chat that is now excluded from AI is refused.
+func TestVoicePreviewClaim(t *testing.T) {
+	src := voiceTestTone(t)
+	s := voiceServer(t)
+	p, err := s.saveVoicePreview(context.Background(), tSami, "تمام", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := s.claimVoicePreview(p.ID)
+	if err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if _, _, err := s.claimVoicePreview(p.ID); err == nil {
+		t.Fatal("second claim at the same time must fail")
+	}
+	// while claimed, a send request gets 409
+	base := "/api/v2/voice-preview/" + p.ID
+	if code := call(t, s.handleVoicePreview, "POST", base+"/send", map[string]string{"jid": tSami}, nil); code != http.StatusConflict {
+		t.Fatalf("send while claimed = %d", code)
+	}
+	release()
+	if _, rel2, err := s.claimVoicePreview(p.ID); err != nil {
+		t.Fatalf("claim after release: %v", err)
+	} else {
+		rel2()
+	}
+
+	// chat archived after the preview -> 403
+	s.store.DB.Exec(`INSERT OR REPLACE INTO chats (jid, name, is_archived) VALUES (?, 'Sami', 1)`, tSami)
+	if code := call(t, s.handleVoicePreview, "POST", base+"/send", map[string]string{"jid": tSami}, nil); code != http.StatusForbidden {
+		t.Fatalf("send to archived chat = %d", code)
+	}
+}

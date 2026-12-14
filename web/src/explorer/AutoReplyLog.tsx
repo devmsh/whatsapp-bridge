@@ -45,7 +45,8 @@ export function AutoReplyLog({ onOpenChat }: { onOpenChat: (jid: string) => void
     }
   }
 
-  function openLeft(it: AutoReply) {
+  // openItem marks one row seen and opens its chat (sent and left rows).
+  function openItem(it: AutoReply) {
     api.markAutoReplySeen(it.id).catch(() => {})
     setItems((xs) => xs.filter((x) => x.id !== it.id))
     setUnseen((n) => Math.max(0, n - 1))
@@ -67,8 +68,18 @@ export function AutoReplyLog({ onOpenChat }: { onOpenChat: (jid: string) => void
         className="flex w-full items-center justify-between px-3 py-2 text-xs text-emerald-200 hover:bg-neutral-900"
       >
         <span>
-          🤖 Auto replied in {sentChats} chat{sentChats === 1 ? '' : 's'}
-          {left.length > 0 && <span className="text-amber-300"> · {left.length} left for you</span>}
+          🤖{' '}
+          {sentChats > 0 && (
+            <>
+              Auto replied in {sentChats} chat{sentChats === 1 ? '' : 's'}
+            </>
+          )}
+          {left.length > 0 && (
+            <span className="text-amber-300">
+              {sentChats > 0 ? ' · ' : ''}
+              {left.length} left for you
+            </span>
+          )}
         </span>
         <span className="text-neutral-500">{open ? '▾' : '▸'}</span>
       </button>
@@ -81,7 +92,7 @@ export function AutoReplyLog({ onOpenChat }: { onOpenChat: (jid: string) => void
                 {left.map((it) => (
                   <li key={it.id}>
                     <button
-                      onClick={() => openLeft(it)}
+                      onClick={() => openItem(it)}
                       className="w-full rounded-lg border border-amber-900/60 bg-amber-950/30 px-2 py-1.5 text-start hover:border-amber-700"
                     >
                       <div className="flex justify-between gap-2">
@@ -123,26 +134,28 @@ export function AutoReplyLog({ onOpenChat }: { onOpenChat: (jid: string) => void
               <div className="mb-1 font-medium text-emerald-300">Sent</div>
               <ul className="space-y-1">
                 {sent.map((it) => (
-                  <li
-                    key={it.id}
-                    className="rounded-lg border border-neutral-800 bg-neutral-900/40 px-2 py-1.5"
-                  >
-                    <div className="flex justify-between gap-2">
-                      <span dir="auto" className="font-medium text-neutral-100">
-                        {it.chat_name || it.chat_jid}
-                      </span>
-                      <span className="shrink-0 text-neutral-500">{timeOf(it.created_at)}</span>
-                    </div>
-                    <div dir="auto" className="whitespace-pre-wrap text-neutral-300">
-                      {it.text}
-                    </div>
+                  <li key={it.id}>
+                    <button
+                      onClick={() => openItem(it)}
+                      className="w-full rounded-lg border border-neutral-800 bg-neutral-900/40 px-2 py-1.5 text-start hover:border-neutral-600"
+                    >
+                      <div className="flex justify-between gap-2">
+                        <span dir="auto" className="font-medium text-neutral-100">
+                          {it.chat_name || it.chat_jid}
+                        </span>
+                        <span className="shrink-0 text-neutral-500">{timeOf(it.created_at)}</span>
+                      </div>
+                      <div dir="auto" className="whitespace-pre-wrap text-neutral-300">
+                        {it.text}
+                      </div>
+                    </button>
                   </li>
                 ))}
               </ul>
             </div>
           )}
           <div className="flex items-center justify-between pt-1">
-            <span className="text-neutral-500">Click a left item to open that chat.</span>
+            <span className="text-neutral-500">Click an item to open that chat.</span>
             <button
               onClick={markAllSeen}
               className="rounded-md border border-neutral-700 px-2 py-0.5 text-neutral-300 hover:bg-neutral-800"

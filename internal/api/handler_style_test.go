@@ -149,6 +149,21 @@ func TestDraftInMyStyleAutoRemember(t *testing.T) {
 	}
 }
 
+// TestDraftInMyStyleRememberAfterAgent: when the agent call fails, the
+// correction is not saved.
+func TestDraftInMyStyleRememberAfterAgent(t *testing.T) {
+	s, st := tasksServer(t)
+	seedStyleChat(t, st)
+	agent, _ := fakeDraftAgent() // no outputs: every call fails
+	s.draftAgent = agent
+	if _, err := s.DraftInMyStyle(context.Background(), tStyleChat, DraftOptions{Instruction: "shorter", Remember: true}); err == nil {
+		t.Fatal("want an error from the agent")
+	}
+	if c, _ := st.ListChatCorrections(tStyleChat); len(c) != 0 {
+		t.Errorf("no correction expected after a failed call: %+v", c)
+	}
+}
+
 // TestDraftInMyStyleNotAllowed: a hidden chat never reaches the model.
 func TestDraftInMyStyleNotAllowed(t *testing.T) {
 	s, st := tasksServer(t)

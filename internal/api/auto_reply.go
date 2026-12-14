@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,6 +138,14 @@ type autoReplier struct {
 	// work makes the chats go one at a time, so the rate limit counts are
 	// right and the model is not called many times at once.
 	work sync.Mutex
+	// runFn does the work for one trigger. It is a.run; tests change it.
+	runFn func(jid string, m *db.Message)
+}
+
+func newAutoReplier(s *Server) *autoReplier {
+	a := &autoReplier{s: s, timers: map[string]*time.Timer{}, latest: map[string]*db.Message{}}
+	a.runFn = a.run
+	return a
 }
 
 // startAutoReplier starts the worker: one goroutine that reads every new
@@ -145,13 +154,24 @@ func (s *Server) startAutoReplier() {
 	if s.client == nil || s.client.Broadcaster == nil {
 		return
 	}
-	a := &autoReplier{s: s, timers: map[string]*time.Timer{}, latest: map[string]*db.Message{}}
+	a := newAutoReplier(s)
 	ch := s.client.Broadcaster.Subscribe("")
 	go func() {
 		for m := range ch {
-			a.onMessage(m)
+			a.safeOnMessage(m)
 		}
 	}()
+}
+
+// safeOnMessage is onMessage with a recover: a panic for one message must
+// never stop the loop or the bridge.
+func (a *autoReplier) safeOnMessage(m *db.Message) {
+	defer func() {
+		if p := recover(); p != nil {
+			fmt.Fprintf(os.Stderr, "auto reply: panic for a new message: %v\n", p)
+		}
+	}()
+	a.onMessage(m)
 }
 
 // autoChatSkipped: chats the worker never answers.
@@ -171,6 +191,16 @@ func (s *Server) chatJIDForms(jid string) []string {
 		}
 	}
 	return out
+}
+
+// chatExcludedFromAI checks the chat JID and its LID / phone twin.
+func (s *Server) chatExcludedFromAI(jid string) bool {
+	for _, j := range s.chatJIDForms(jid) {
+		if s.store.IsChatExcludedFromAI(j) {
+			return true
+		}
+	}
+	return false
 }
 
 // autoStyle returns the chat facts for this chat, trying its twin JID too.
@@ -209,7 +239,7 @@ func (a *autoReplier) onMessage(m *db.Message) {
 		return
 	}
 	p := a.s.autoStyle(m.ChatJID)
-	if !p.AutoReply || p.AIQuestionAt > 0 || a.s.store.IsChatExcludedFromAI(m.ChatJID) {
+	if !p.AutoReply || p.AIQuestionAt > 0 || a.s.chatExcludedFromAI(m.ChatJID) {
 		return
 	}
 	jid := m.ChatJID
@@ -223,7 +253,10 @@ func (a *autoReplier) onMessage(m *db.Message) {
 }
 
 // fire runs when the chat was quiet for autoDebounce after message m.
+// It runs in its own goroutine (time.AfterFunc), so it must recover: a
+// panic here would stop the whole bridge.
 func (a *autoReplier) fire(jid string, m *db.Message) {
+	defer a.recoverFire(jid, m)
 	a.mu.Lock()
 	if a.latest[jid] != m {
 		a.mu.Unlock()
@@ -235,7 +268,65 @@ func (a *autoReplier) fire(jid string, m *db.Message) {
 
 	a.work.Lock()
 	defer a.work.Unlock()
-	a.s.runAutoReply(jid, m)
+	a.runFn(jid, m)
+}
+
+// recoverFire stops a panic in fire and logs the trigger as "failed".
+// It is called with defer, so recover works here.
+func (a *autoReplier) recoverFire(jid string, m *db.Message) {
+	p := recover()
+	if p == nil {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "auto reply: panic in %s: %v\n", jid, p)
+	if m == nil || a.s == nil || a.s.store == nil {
+		return
+	}
+	defer func() { recover() }() // the log write must not panic again
+	a.s.store.InsertAutoReply(db.AutoReply{
+		ChatJID: jid, TriggerMsgID: m.ID, TriggerPreview: cutRunes(m.Content, 160),
+		Status: db.AutoReplyFailed, Reason: fmt.Sprintf("panic: %v", p),
+	})
+}
+
+// newerIncoming returns a message from the other person that came after
+// trigger m, or nil. It looks at the timer list first (onMessage armed a
+// new timer) and then at the DB (the broadcaster may drop a message).
+func (a *autoReplier) newerIncoming(jid string, m *db.Message) *db.Message {
+	a.mu.Lock()
+	l := a.latest[jid]
+	a.mu.Unlock()
+	if l != nil && l != m {
+		return l
+	}
+	return a.s.store.LatestIncomingAfter(a.s.chatJIDForms(jid), m.Timestamp)
+}
+
+// rearm arms the chat's timer for message n, unless onMessage already did.
+func (a *autoReplier) rearm(jid string, n *db.Message) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.timers[jid] != nil {
+		return
+	}
+	a.latest[jid] = n
+	a.timers[jid] = time.AfterFunc(autoDebounce, func() { a.fire(jid, n) })
+}
+
+// okToSend checks everything again right before the send: the draft and the
+// wait can take minutes. It looks at both switches, ai_question_at, the AI
+// exclusion (both JID forms), "I answered" and a new message from the other
+// person. A new message means: do not send, write nothing, and arm the timer
+// again, so the newest message becomes the trigger.
+func (a *autoReplier) okToSend(jid string, m *db.Message, draft *DraftResult) bool {
+	if n := a.newerIncoming(jid, m); n != nil {
+		a.rearm(jid, n)
+		return false
+	}
+	in := a.s.autoInputFor(jid, m, time.Now())
+	in.StaleTrigger = false // the age was checked before the draft
+	in.Draft = draft
+	return decideAuto(in).Action == autoSend
 }
 
 // autoInputFor reads the current flags and counts for one trigger.
@@ -245,7 +336,7 @@ func (s *Server) autoInputFor(jid string, m *db.Message, now time.Time) autoInpu
 	return autoInput{
 		GlobalOn:      s.store.AutoReplyEnabled(),
 		ChatOn:        p.AutoReply,
-		ExcludedAI:    s.store.IsChatExcludedFromAI(jid),
+		ExcludedAI:    s.chatExcludedFromAI(jid),
 		AIQuestionAt:  p.AIQuestionAt,
 		StaleTrigger:  m.Timestamp > 0 && now.Sub(time.Unix(m.Timestamp, 0)) > autoMaxTriggerAge+autoDebounce,
 		MineAfter:     s.store.HasMyMessageSince(s.chatJIDForms(jid), m.Timestamp),
@@ -255,8 +346,9 @@ func (s *Server) autoInputFor(jid string, m *db.Message, now time.Time) autoInpu
 	}
 }
 
-// runAutoReply does the whole flow for one trigger message.
-func (s *Server) runAutoReply(jid string, m *db.Message) {
+// run does the whole flow for one trigger message.
+func (a *autoReplier) run(jid string, m *db.Message) {
+	s := a.s
 	in := s.autoInputFor(jid, m, time.Now())
 	dec := decideAuto(in)
 
@@ -302,14 +394,11 @@ func (s *Server) runAutoReply(jid string, m *db.Message) {
 		return
 	}
 
-	// Wait a little, like a person typing. Then check again: I may have
-	// answered from the phone in the meantime.
+	// Wait a little, like a person typing. Then check everything again:
+	// I may have answered, switched it off, or a new message may be in.
 	time.Sleep(autoSendDelayMin + time.Duration(rand.Int63n(int64(autoSendDelayJitter))))
-	if s.store.HasMyMessageSince(s.chatJIDForms(jid), m.Timestamp) {
+	if !a.okToSend(jid, m, in.Draft) {
 		return
-	}
-	if !s.store.AutoReplyEnabled() || !s.autoStyle(jid).AutoReply {
-		return // switched off while we were drafting
 	}
 	quote := dec.QuoteID
 	if quote == "" {
@@ -367,9 +456,21 @@ func (s *Server) handleAutoReplies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if parts[0] == "all" {
-		if err := s.store.MarkAllAutoRepliesSeen(); err != nil {
+		// Only rows of chats this caller can see (hidden chats stay
+		// untouched while locked).
+		rows, err := s.store.ListAutoReplies(true, 100000)
+		if err != nil {
 			jsonError(w, 500, "cannot mark seen")
 			return
+		}
+		for _, a := range rows {
+			if !s.canAccessChat(r, a.ChatJID) {
+				continue
+			}
+			if err := s.store.MarkAutoReplySeen(a.ID); err != nil {
+				jsonError(w, 500, "cannot mark seen")
+				return
+			}
 		}
 		jsonOK(w, map[string]any{"ok": true})
 		return
@@ -377,6 +478,14 @@ func (s *Server) handleAutoReplies(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil || id <= 0 {
 		jsonError(w, 400, fmt.Sprintf("bad id %q", parts[0]))
+		return
+	}
+	chat := s.store.AutoReplyChat(id)
+	if chat == "" {
+		jsonError(w, 404, "not found")
+		return
+	}
+	if !s.guardChatAccess(w, r, chat) {
 		return
 	}
 	if err := s.store.MarkAutoReplySeen(id); err != nil {

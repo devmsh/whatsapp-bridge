@@ -125,6 +125,12 @@ func TestStyleCheck(t *testing.T) {
 	if w := Check("تمام يسطا 😂", st, Opts{}); len(w) != 0 {
 		t.Errorf("clean draft: %v", w)
 	}
+	// Normal words for this user: never "formal".
+	for _, txt := range []string{"شكراً يا غالي", "من فضلك ابعتها", "مرحباً"} {
+		if codes(Check(txt, st, Opts{}))[WarnFormal] {
+			t.Errorf("%q must not be formal", txt)
+		}
+	}
 	if w := Check("تسلم ❤️", st, Opts{Gender: "male"}); codes(w)[WarnHeartToWoman] {
 		t.Errorf("heart to a man is fine: %v", w)
 	}

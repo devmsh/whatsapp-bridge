@@ -106,6 +106,25 @@ func (s *Server) deleteVoicePreview(id string) {
 	ogg, side := s.voicePreviewPaths(id)
 	os.Remove(ogg)
 	os.Remove(side)
+	os.Remove(voiceSendingPath(ogg))
+}
+
+// voiceSendingPath is where a preview .ogg moves while it is being sent.
+func voiceSendingPath(ogg string) string {
+	return strings.TrimSuffix(ogg, ".ogg") + ".sending.ogg"
+}
+
+// claimVoicePreview moves the preview file to its "sending" name. A rename
+// is atomic, so only one send request can win; a second one at the same
+// time gets an error. The caller calls release when the send failed, so the
+// user can try again.
+func (s *Server) claimVoicePreview(id string) (path string, release func(), err error) {
+	ogg, _ := s.voicePreviewPaths(id)
+	sending := voiceSendingPath(ogg)
+	if err := os.Rename(ogg, sending); err != nil {
+		return "", nil, err
+	}
+	return sending, func() { os.Rename(sending, ogg) }, nil
 }
 
 // sweepVoicePreviews deletes previews older than voicePreviewMaxAge. It is
@@ -370,8 +389,23 @@ func (s *Server) handleVoicePreviewSend(w http.ResponseWriter, r *http.Request, 
 	if !s.guardChatAccess(w, r, req.JID) {
 		return
 	}
-	ogg, _ := s.voicePreviewPaths(id)
-	sum, data, err := fileSHA256(ogg)
+	if s.chatExcludedFromAI(req.JID) {
+		jsonError(w, 403, "AI features are disabled for hidden and archived chats")
+		return
+	}
+	// Claim the file first, so two clicks can never send it twice.
+	claimed, release, err := s.claimVoicePreview(id)
+	if err != nil {
+		jsonError(w, 409, "this preview is already being sent, or it is gone")
+		return
+	}
+	sent := false
+	defer func() {
+		if !sent {
+			release()
+		}
+	}()
+	sum, data, err := fileSHA256(claimed)
 	if err != nil {
 		jsonError(w, 404, "preview file is missing")
 		return
@@ -404,6 +438,7 @@ func (s *Server) handleVoicePreviewSend(w http.ResponseWriter, r *http.Request, 
 		jsonError(w, 500, fmt.Sprintf("send failed: %v", err))
 		return
 	}
+	sent = true
 	s.storeOutgoingMessage(resp.ID, chatJID.String(), "", "media")
 	s.deleteVoicePreview(id)
 	jsonOK(w, map[string]any{"success": true, "message_id": resp.ID})

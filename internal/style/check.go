@@ -41,7 +41,8 @@ type Opts struct {
 // The Arabic ones come from send.py; the English ones are ours.
 var Formal = []string{
 	"بالتأكيد", "يسعدني", "بكل سرور", "أتمنى لك", "اتمنى لك التوفيق", "لا تتردد", "لمشاركتك",
-	"عزيزي", "مرحباً", "في الختام", "بالإضافة إلى", "علاوة على", "من فضلك", "شكراً",
+	// Not here: «شكراً», «من فضلك», «مرحباً». The user writes them every day.
+	"عزيزي", "في الختام", "بالإضافة إلى", "علاوة على",
 	"Certainly", "I hope this message", "Feel free to", "Kind regards", "I'd be happy to",
 }
 
