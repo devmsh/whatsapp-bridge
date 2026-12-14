@@ -100,4 +100,8 @@ func (s *Server) registerTools(srv *server.MCPServer) {
 	srv.AddTool(toolEdit(), s.handleEdit)
 	srv.AddTool(toolMarkRead(), s.handleMarkRead)
 	srv.AddTool(toolTTSSend(), s.handleTTSSend)
+
+	// Reply in my style: drafts and the style check (via REST API)
+	srv.AddTool(toolDraftReplies(), s.handleDraftReplies)
+	srv.AddTool(toolStyleCheck(), s.handleStyleCheck)
 }

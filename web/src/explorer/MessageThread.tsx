@@ -1479,7 +1479,10 @@ export function MessageThread({
       {showDrafts && (
         <DraftRepliesPopover
           jid={jid}
-          newestTs={messages.reduce((max, m) => Math.max(max, m.timestamp || 0), 0)}
+          newestTs={messages.reduce(
+            (max, m) => (m.is_from_me ? max : Math.max(max, m.timestamp || 0)),
+            0,
+          )}
           onPick={(text, quoteMsgId) => {
             setComposerDraft(text)
             // Quote the message the draft answers, when it is loaded.

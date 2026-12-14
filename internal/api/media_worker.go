@@ -560,7 +560,15 @@ func detectWhisperBinary() string {
 //	WHISPER_MODEL — full path to a ggml-*.bin file
 //	WHISPER_LANG  — language code ("ar", "en", "auto", …). Default: "ar".
 func (m *MediaUnderstandingManager) transcribeAudio(path string) (string, error) {
-	if m.audioBin == "" {
+	ctx, cancel := newTimeoutCtx(5 * time.Minute)
+	defer cancel()
+	return whisperTranscribe(ctx, m.audioBin, path)
+}
+
+// whisperTranscribe runs the local whisper on one audio file and returns the
+// text. ctx limits how long it may take. The voice preview uses it too.
+func whisperTranscribe(ctx context.Context, bin, path string) (string, error) {
+	if bin == "" {
 		return "", fmt.Errorf("no whisper binary detected; install whisper.cpp (brew install whisper-cpp)")
 	}
 	model := findWhisperModel()
@@ -571,8 +579,8 @@ func (m *MediaUnderstandingManager) transcribeAudio(path string) (string, error)
 	lang := envOr("WHISPER_LANG", "ar")
 
 	// 1) ffmpeg -> 16kHz mono wav in a temp file (matches meeting-scribe).
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
+	ffmpeg := ffmpegPath()
+	if ffmpeg == "" {
 		return "", fmt.Errorf("ffmpeg not found; install with: brew install ffmpeg")
 	}
 	tmp, err := os.CreateTemp("", "wa-voice-*.wav")
@@ -582,9 +590,6 @@ func (m *MediaUnderstandingManager) transcribeAudio(path string) (string, error)
 	tmp.Close()
 	wavPath := tmp.Name()
 	defer os.Remove(wavPath)
-
-	ctx, cancel := newTimeoutCtx(5 * time.Minute)
-	defer cancel()
 
 	conv := exec.CommandContext(ctx, ffmpeg,
 		"-hide_banner", "-loglevel", "error", "-y",
@@ -606,7 +611,7 @@ func (m *MediaUnderstandingManager) transcribeAudio(path string) (string, error)
 	if lang != "" && lang != "auto" {
 		args = append(args, "-l", lang)
 	}
-	cmd := exec.CommandContext(ctx, m.audioBin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("whisper failed: %v: %s", err, snippet(string(out), 240))

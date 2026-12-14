@@ -293,6 +293,9 @@ function WritingStyleSetting() {
           className="h-4 w-4 accent-emerald-500"
         />
       </label>
+      <p className="-mt-1 mb-1 px-3 text-xs text-neutral-400">
+        Off stops all auto replies. Your per-chat choices are kept.
+      </p>
       <ul className="px-3 text-xs text-neutral-500">
         <li>Off by default. It only works in chats where you turn it on.</li>
         <li>It never sends money, codes, decisions, voice, or answers to &quot;is this AI?&quot;.</li>

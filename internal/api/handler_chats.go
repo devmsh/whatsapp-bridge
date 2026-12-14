@@ -102,6 +102,8 @@ func (s *Server) handleChatByJID(w http.ResponseWriter, r *http.Request) {
 		s.handleChatDisappearing(w, r, jid)
 	case "draft-replies":
 		s.handleDraftReplies(w, r, jid)
+	case "style":
+		s.handleChatStyle(w, r, jid)
 	case "hide":
 		s.handleChatHide(w, r, jid)
 	case "hide-preview":

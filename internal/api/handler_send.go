@@ -60,7 +60,17 @@ func convertToOpus(srcPath string) (string, bool) {
 func generateWaveform(path string) []byte {
 	// Extract raw PCM samples, compute RMS per chunk
 	out, err := exec.Command("ffmpeg", "-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-").Output()
-	if err != nil || len(out) < 128 {
+	if err != nil {
+		return nil
+	}
+	return waveformFromPCM(out)
+}
+
+// waveformFromPCM turns 16-bit signed little-endian mono samples into 64
+// values from 0 to 100 (RMS per chunk, the loudest chunk is 100).
+// Returns nil when there are too few samples.
+func waveformFromPCM(out []byte) []byte {
+	if len(out) < 128 {
 		return nil
 	}
 	// 16-bit signed LE samples
@@ -300,16 +310,29 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chatJID, err := parseJID(req.ChatJID)
-	if err != nil {
+	if _, err := parseJID(req.ChatJID); err != nil {
 		jsonError(w, 400, "invalid chat_jid")
 		return
 	}
 
-	// Look up the original message to include in the quote
-	origMsg, _ := s.store.GetMessage(req.MessageID, req.ChatJID)
+	msgID, err := s.sendQuotedReply(context.Background(), req.ChatJID, req.MessageID, req.Message, req.MediaPath, req.MentionedJIDs)
+	if err != nil {
+		jsonError(w, 500, err.Error())
+		return
+	}
+
+	jsonOK(w, map[string]interface{}{
+		"success":    true,
+		"message_id": msgID,
+	})
+}
+
+// quoteContext builds the ContextInfo that makes a message quote the message
+// quoteID in this chat. It looks up the quoted message for its text and sender.
+func (s *Server) quoteContext(chatJID, quoteID string, mentions []string) *waE2E.ContextInfo {
+	origMsg, _ := s.store.GetMessage(quoteID, chatJID)
 	var quotedMsg *waE2E.Message
-	participant := req.ChatJID
+	participant := chatJID
 	if origMsg != nil {
 		// Build the correct quoted message type based on original message type
 		if origMsg.MediaType == "image" || origMsg.MessageType == "media" && strings.Contains(origMsg.Content, "[image:") {
@@ -333,24 +356,33 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-
-	contextInfo := &waE2E.ContextInfo{
-		StanzaID:      proto.String(req.MessageID),
+	return &waE2E.ContextInfo{
+		StanzaID:      proto.String(quoteID),
 		Participant:   proto.String(participant),
 		QuotedMessage: quotedMsg,
-		MentionedJID:  req.MentionedJIDs,
+		MentionedJID:  mentions,
 	}
+}
+
+// sendQuotedReply sends text (and maybe a media file) as a quoted reply to
+// quoteID, then stores the sent message. It returns the new message id.
+// handleReply and the auto reply worker both use it.
+func (s *Server) sendQuotedReply(ctx context.Context, chatJIDStr, quoteID, text, mediaPath string, mentions []string) (string, error) {
+	chatJID, err := parseJID(chatJIDStr)
+	if err != nil {
+		return "", fmt.Errorf("invalid chat_jid: %w", err)
+	}
+	contextInfo := s.quoteContext(chatJIDStr, quoteID, mentions)
 
 	wa := s.client.GetWhatsmeowClient()
 	var msg *waE2E.Message
 
-	if req.MediaPath != "" {
+	if mediaPath != "" {
 		// Media reply — build media message with ContextInfo attached
 		// Force webp as image (not sticker) for replies
 		msg = &waE2E.Message{}
-		if err := buildMediaMessageEx(wa, msg, req.MediaPath, req.Message, true, false); err != nil {
-			jsonError(w, 500, err.Error())
-			return
+		if err := buildMediaMessageEx(wa, msg, mediaPath, text, true, false); err != nil {
+			return "", err
 		}
 		// Attach ContextInfo to whichever media type was built
 		if msg.ImageMessage != nil {
@@ -368,28 +400,23 @@ func (s *Server) handleReply(w http.ResponseWriter, r *http.Request) {
 		// Text reply
 		msg = &waE2E.Message{
 			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-				Text:        proto.String(req.Message),
+				Text:        proto.String(text),
 				ContextInfo: contextInfo,
 			},
 		}
 	}
 
-	resp, err := wa.SendMessage(context.Background(), chatJID, msg)
+	resp, err := wa.SendMessage(ctx, chatJID, msg)
 	if err != nil {
-		jsonError(w, 500, fmt.Sprintf("reply failed: %v", err))
-		return
+		return "", fmt.Errorf("reply failed: %v", err)
 	}
 
 	msgType := "text"
-	if req.MediaPath != "" {
+	if mediaPath != "" {
 		msgType = "media"
 	}
-	s.storeOutgoingMessage(resp.ID, req.ChatJID, req.Message, msgType)
-
-	jsonOK(w, map[string]interface{}{
-		"success":    true,
-		"message_id": resp.ID,
-	})
+	s.storeOutgoingMessage(resp.ID, chatJIDStr, text, msgType)
+	return resp.ID, nil
 }
 
 func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
