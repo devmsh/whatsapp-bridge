@@ -741,6 +741,49 @@ CREATE TABLE IF NOT EXISTS message_embeddings (
     PRIMARY KEY (message_id, chat_jid)
 );
 CREATE INDEX IF NOT EXISTS idx_message_embeddings_chat ON message_embeddings(chat_jid);
+
+-- chat_style: facts the user gives about the person in one chat, for
+-- "reply in my style". private keeps the chat out of batch work.
+-- auto_reply is this chat's own auto reply switch. ai_question_at is when
+-- someone here asked if the replies are AI (0 = never).
+CREATE TABLE IF NOT EXISTS chat_style (
+    chat_jid       TEXT PRIMARY KEY,
+    gender         TEXT    NOT NULL DEFAULT '',
+    nickname       TEXT    NOT NULL DEFAULT '',
+    relation       TEXT    NOT NULL DEFAULT '',
+    private        INTEGER NOT NULL DEFAULT 0,
+    auto_reply     INTEGER NOT NULL DEFAULT 0,
+    ai_question_at INTEGER NOT NULL DEFAULT 0,
+    updated_at     INTEGER NOT NULL DEFAULT 0
+);
+
+-- style_corrections: dated notes on how the user writes ("too long",
+-- "I never say that"). chat_jid '' = for every chat.
+CREATE TABLE IF NOT EXISTS style_corrections (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_jid   TEXT    NOT NULL DEFAULT '',
+    text       TEXT    NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_style_corrections_chat ON style_corrections(chat_jid);
+
+-- auto_replies: the log of every auto reply: sent, left for the user, or
+-- failed. One row per trigger message, so a message is never answered twice.
+CREATE TABLE IF NOT EXISTS auto_replies (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_jid        TEXT    NOT NULL,
+    trigger_msg_id  TEXT    NOT NULL DEFAULT '',
+    trigger_preview TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL,
+    reason          TEXT    NOT NULL DEFAULT '',
+    text            TEXT    NOT NULL DEFAULT '',
+    options         TEXT    NOT NULL DEFAULT '[]',
+    sent_msg_id     TEXT    NOT NULL DEFAULT '',
+    created_at      INTEGER NOT NULL,
+    seen            INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(chat_jid, trigger_msg_id)
+);
+CREATE INDEX IF NOT EXISTS idx_auto_replies_seen ON auto_replies(seen, created_at);
 `
 
 // MigrateUsernameColumns adds username TEXT to contacts and group_participants
