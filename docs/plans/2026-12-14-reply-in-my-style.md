@@ -67,14 +67,28 @@ NeedsYou = { reason_code: "secret_request"|"decision"|"unknown"|"ai_question",
 - `POST /style/check` body `{ chat_jid, text, howto?: bool }` → `{ warnings: [{code, message}] }`
 
 ### Global style settings
-- `GET  /style` → `{ about, auto_enabled, tts_ready, corrections: Correction[], auto_chats: [{jid, name}] }`
-- `PUT  /style` body: any of `{ about, auto_enabled }` → same shape as GET
+- `GET  /style` → `{ about, auto_enabled, tts_ready, voice_id, voice_model, voice_engine, voice_tag, voice_fatha_ta, corrections: Correction[], auto_chats: [{jid, name}] }`
+  `voice_engine` = `"api"` when `ELEVENLABS_API_KEY` is set, else `"connector"`. `tts_ready` = a voice id is set.
+  `voice_id` = Settings (`sync_state` key `style:voice_id`), else `ELEVENLABS_VOICE_ID`.
+  `voice_model` = Settings (`style:voice_model`), else `ELEVENLABS_MODEL_ID`, else `eleven_multilingual_v2` (api) or `eleven_v4` (connector).
+- `PUT  /style` body: any of `{ about, auto_enabled, voice_id, voice_model, voice_tag, voice_fatha_ta }` → same shape as GET
+  `voice_tag` (`style:voice_tag`, default `casual, low and unhurried voice`; blank = default; max 120 chars, no `[ ]`):
+  for eleven_v3 / eleven_v4 the spoken text starts with `[<voice_tag>]`.
+  `voice_fatha_ta` (`style:voice_fatha_ta`, default on): before sending to ElevenLabs (both engines) a fatha (U+064E)
+  goes before every word-final ة with no harakah, so the voice says "-a" (Gaza) not "-e" (Lebanese).
+  (`voice_id` and `voice_model`: letters, digits, `_` and `-` only; `""` clears it)
+- `GET  /style/voices` → `{ voices: [{ voice_id, name, category }] }` (the user's own voices first; never null)
+  API engine: `GET https://api.elevenlabs.io/v1/voices` with the key. Connector engine: `agent/voice-tts.mjs` mode `voices`.
 - `POST /style/corrections` body `{ chat_jid?: string, text }` → `Correction`
 - `DELETE /style/corrections/{id}` → `{ ok: true }`
 
 ### Voice preview (listen first)
 - `POST /voice-preview` body `{ jid, text }` → `{ id, url, duration_s, heard: string }`
   `url` = `/api/v2/voice-preview/{id}` (GET serves `audio/ogg`). `heard` = local Whisper transcript, or "".
+  Engine: with the API key, the ElevenLabs REST API. Without it, `agent/voice-tts.mjs` (mode `speak`) asks the
+  user's ElevenLabs MCP connector for ONE take (`creative_generate_speech` once, then polls) and returns an https
+  link (`media[].url` of kind audio, else `generations[].content_url`); the bridge downloads it (https only, 60 s,
+  max 20 MB). Errors are 502. eleven_v3 and eleven_v4 get the `[voice_tag]` in front.
 - `POST /voice-preview/{id}/send` body `{ jid, quote_msg_id?: string }` → `{ success, message_id }`
   Sends exactly that stored file (sha256 checked) as a voice note, then deletes it.
 - `DELETE /voice-preview/{id}` → `{ ok: true }`

@@ -24,8 +24,9 @@ type Config struct {
 	ElevenLabsAPIKey  string
 	ElevenLabsVoiceID string
 	// ElevenLabsModelID is the voice model for the listen-first voice
-	// preview. Default eleven_multilingual_v2. Only eleven_v3 reads audio
-	// tags like [casual].
+	// preview. Empty when not set: the voice code then picks the default
+	// (eleven_multilingual_v2 with the API key, eleven_v4 with the
+	// connector). eleven_v3 and eleven_v4 read audio tags like [casual].
 	ElevenLabsModelID string
 
 	// Media auto-download defaults. GUI changes persist in the DB and override these.
@@ -187,7 +188,6 @@ func Load() *Config {
 	if v := os.Getenv("ELEVENLABS_VOICE_ID"); v != "" {
 		c.ElevenLabsVoiceID = v
 	}
-	c.ElevenLabsModelID = "eleven_multilingual_v2"
 	if v := os.Getenv("ELEVENLABS_MODEL_ID"); v != "" {
 		c.ElevenLabsModelID = v
 	}

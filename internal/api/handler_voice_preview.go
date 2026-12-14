@@ -31,9 +31,6 @@ import (
 // checked, so the file the user heard is the file that goes out.
 
 const (
-	// voiceDeliveryTag tells eleven_v3 how to say the text. Other models
-	// would read it out loud, so it is only added for models with tags.
-	voiceDeliveryTag = "[casual, low and unhurried voice]"
 	// voicePreviewMaxAge: older previews are deleted.
 	voicePreviewMaxAge = time.Hour
 	// voiceHeardTimeout: the longest we wait for whisper.
@@ -73,9 +70,9 @@ func findTool(name string) string {
 	return ""
 }
 
-// modelSupportsAudioTags: only eleven_v3 reads tags like [casual].
+// modelSupportsAudioTags: only eleven_v3 and eleven_v4 read tags like [casual].
 func modelSupportsAudioTags(model string) bool {
-	return strings.HasPrefix(model, "eleven_v3")
+	return strings.HasPrefix(model, "eleven_v3") || strings.HasPrefix(model, "eleven_v4")
 }
 
 func (s *Server) voicePreviewDir() string {
@@ -267,18 +264,13 @@ func (s *Server) handleVoicePreviewCreate(w http.ResponseWriter, r *http.Request
 	if s.notAllowedForAI(w, req.JID) {
 		return
 	}
-	if s.cfg == nil || s.cfg.ElevenLabsAPIKey == "" || s.cfg.ElevenLabsVoiceID == "" {
-		jsonError(w, 400, "voice is not set up: set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in .env")
+	voiceID := s.voiceID()
+	if voiceID == "" {
+		jsonError(w, 400, "voice is not set up: pick your voice in Settings (My writing style), or set ELEVENLABS_VOICE_ID in .env")
 		return
 	}
-	model := s.cfg.ElevenLabsModelID
-	if model == "" {
-		model = "eleven_multilingual_v2"
-	}
-	ttsText := req.Text
-	if modelSupportsAudioTags(model) {
-		ttsText = voiceDeliveryTag + " " + req.Text
-	}
+	model := s.voiceModel()
+	ttsText := s.voiceTTSText(req.Text, model)
 
 	s.sweepVoicePreviews(time.Now())
 	if err := os.MkdirAll(s.voicePreviewDir(), 0o755); err != nil {
@@ -286,7 +278,13 @@ func (s *Server) handleVoicePreviewCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	mp3, err := generateTTS(s.cfg.ElevenLabsAPIKey, s.cfg.ElevenLabsVoiceID, model, ttsText, s.mediaDir)
+	var mp3 string
+	var err error
+	if s.voiceEngine() == voiceEngineAPI {
+		mp3, err = generateTTS(s.cfg.ElevenLabsAPIKey, voiceID, model, ttsText, s.mediaDir)
+	} else {
+		mp3, err = s.connectorTTS(r.Context(), voiceID, model, ttsText, s.mediaDir)
+	}
 	if err != nil {
 		jsonError(w, 502, fmt.Sprintf("voice generation failed: %v", err))
 		return
