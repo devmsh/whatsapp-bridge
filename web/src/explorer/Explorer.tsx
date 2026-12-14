@@ -61,6 +61,7 @@ import { useScheduledAutopilot } from '../hooks/useScheduledMessages'
 import { ShortcutsHelp } from './ShortcutsHelp'
 import { NewChatModal } from './NewChatModal'
 import { navigate, parseHash, useRoute } from '../router/hash'
+import { useFeature, useFeaturesLoaded } from '../features'
 
 type Tab = 'chats' | 'contacts' | 'circles' | 'tasks' | 'calls' | 'meetings' | 'debug' | 'mentions'
 
@@ -113,6 +114,11 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
   // The list is kept (not only its length) so Focus can count its circle's
   // meetings only.
   const [upcomingList, setUpcomingList] = useState<Meeting[]>([])
+  // The meetings feature flag. Off: no meeting page, badge, bar or calls.
+  const meetingsOn = useFeature('meetings')
+  const flagsLoaded = useFeaturesLoaded()
+  const meetingsOnRef = useRef(meetingsOn)
+  meetingsOnRef.current = meetingsOn
   // Badge count for the sidebar. Refreshed whenever circles change, so filing a
   // group updates it straight away.
   const [unassignedCount, setUnassignedCount] = useState(0)
@@ -223,10 +229,12 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
         .unassignedGroups()
         .then((r) => setUnassignedCount(r.count || 0))
         .catch(() => {})
-      api
-        .meetings({ upcoming: true })
-        .then((list) => setUpcomingList(list || []))
-        .catch(() => {})
+      if (meetingsOnRef.current) {
+        api
+          .meetings({ upcoming: true })
+          .then((list) => setUpcomingList(list || []))
+          .catch(() => {})
+      }
       api.tags().then((t) => setTags(t || [])).catch(() => {})
       api.contactTagsMap().then((m) => setContactTags(m || {})).catch(() => {})
     }
@@ -893,6 +901,23 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
     setRecoOpen(true)
   }, [])
 
+  // Meetings feature off: leave the Meetings page and drop its badge.
+  // On: load the badge (loadAll above skips it while the flag is off).
+  useEffect(() => {
+    if (!flagsLoaded) return
+    if (!meetingsOn) {
+      setUpcomingList([])
+      return
+    }
+    api
+      .meetings({ upcoming: true })
+      .then((list) => setUpcomingList(list || []))
+      .catch(() => {})
+  }, [flagsLoaded, meetingsOn])
+  useEffect(() => {
+    if (flagsLoaded && !meetingsOn && tab === 'meetings') setTab('chats')
+  }, [flagsLoaded, meetingsOn, tab])
+
   const openMeeting = useCallback((id: number) => {
     setSelectedMeeting(id)
     setRecoOpen(false)
@@ -1558,7 +1583,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             onDraftConsumed={() => consumeChatDraft(selected)}
             onCirclesChanged={reloadCircles}
             onTagsChanged={reloadTags}
-            onOpenMeeting={openMeeting}
+            onOpenMeeting={meetingsOn ? openMeeting : undefined}
             onOpenTask={openTask}
             onTasksChanged={bumpTasks}
             onOpenChatTasks={openChatTasks}

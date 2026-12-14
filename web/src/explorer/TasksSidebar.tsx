@@ -24,6 +24,7 @@ const LISTS: ListDef[] = [
   { view: 'maybe_done', label: 'Maybe done', short: 'Maybe done', dot: '#0ea5e9', count: 'maybe_done', onlyWhenSome: true },
   { view: 'unsorted', label: 'Unsorted', short: 'Unsorted', dot: 'var(--color-neutral-500)', onlyWhenSome: true },
   { view: 'done', label: 'Done', short: 'Done', dot: 'var(--color-neutral-600)' },
+  { view: 'archived', label: 'Archived', short: 'Archived', dot: 'var(--color-neutral-600)' },
   { view: 'rejected', label: 'Not a task', short: 'Not a task', dot: 'var(--color-neutral-600)' },
 ]
 

@@ -22,7 +22,9 @@ type Mention struct {
 // this is a real cross-chat feed, so the self-pattern match has to happen in
 // SQL rather than after fetching — otherwise a hard LIMIT could cut off
 // genuine matches in favor of unrelated recent messages.
-func (s *Store) ListSelfMentions(selfPats []string, limit int) ([]Mention, error) {
+//
+// since (unix seconds) drops older mentions; 0 means no limit.
+func (s *Store) ListSelfMentions(selfPats []string, since int64, limit int) ([]Mention, error) {
 	if len(selfPats) == 0 {
 		return nil, nil
 	}
@@ -35,11 +37,11 @@ func (s *Store) ListSelfMentions(selfPats []string, limit int) ([]Mention, error
 		clauses[i] = "mentions LIKE ?"
 		args = append(args, "%"+pat+"%")
 	}
-	args = append(args, limit)
+	args = append(args, since, limit)
 
 	query := fmt.Sprintf(`SELECT rowid, %s
 		FROM messages
-		WHERE is_from_me = 0 AND is_deleted = 0 AND (%s)
+		WHERE is_from_me = 0 AND is_deleted = 0 AND (%s) AND timestamp >= ?
 		ORDER BY timestamp DESC LIMIT ?`,
 		messageColumns, strings.Join(clauses, " OR "))
 

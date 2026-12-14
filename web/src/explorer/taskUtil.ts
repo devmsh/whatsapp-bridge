@@ -3,7 +3,7 @@ import type { Chat, Contact, Me, Task, TaskCounts, TaskMessageLink } from '../ap
 // Small shared helpers for the Tasks page, the task detail and the chat
 // tasks panel. Plain functions, no React.
 
-export type TaskViewName = 'on_me' | 'asked_by_me' | 'team_client' | 'overdue' | 'maybe_done' | 'unsorted' | 'done' | 'rejected'
+export type TaskViewName = 'on_me' | 'asked_by_me' | 'team_client' | 'overdue' | 'maybe_done' | 'unsorted' | 'done' | 'rejected' | 'archived'
 export type TasksSelection = { kind: 'view'; view: TaskViewName } | { kind: 'circle'; id: number }
 export type GroupBy = 'date' | 'person' | 'chat' | 'circle'
 export type SortDir = 'newest' | 'oldest'
@@ -46,6 +46,12 @@ export const VIEW_TEXT: Record<TaskViewName, { title: string; hint: string; empt
     emptyHint: 'A task the AI could not place in a circle waits here.',
   },
   done: { title: 'Done', hint: 'Finished tasks.', empty: 'Nothing done yet.', emptyHint: 'Tasks you finish move here.' },
+  archived: {
+    title: 'Archived',
+    hint: 'Open tasks with no action for 90 days. Bring one back to give it 90 new days.',
+    empty: 'Nothing archived.',
+    emptyHint: 'An open task moves here when nothing happens on it for 90 days.',
+  },
   rejected: {
     title: 'Not a task',
     hint: 'Things you removed. They teach the scanner.',
@@ -95,6 +101,7 @@ export const taskCircleIdsAll = (t: Task): number[] => t.circle_ids_all || t.cir
 // is only a fallback for a task without circle_ids_all.
 export function matchesView(t: Task, sel: TasksSelection, scope?: Set<number>): boolean {
   if (sel.kind === 'view' && sel.view === 'rejected') return t.review_status === 'rejected'
+  if (sel.kind === 'view' && sel.view === 'archived') return t.status === 'archived'
   if (t.review_status === 'rejected') return false
   if (sel.kind === 'circle') {
     if (!isOpen(t)) return false
@@ -121,7 +128,7 @@ export function matchesView(t: Task, sel: TasksSelection, scope?: Set<number>): 
 // it: the page shows one circle's tasks, so its numbers must count only them.
 // An open task with no kind counts as on_me, like on the server.
 export function countTasks(tasks: Task[]): TaskCounts {
-  const c: TaskCounts = { on_me: 0, asked_by_me: 0, team_client: 0, done: 0, not_a_task: 0, overdue: 0, due_soon: 0, maybe_done: 0 }
+  const c: TaskCounts = { on_me: 0, asked_by_me: 0, team_client: 0, done: 0, not_a_task: 0, archived: 0, overdue: 0, due_soon: 0, maybe_done: 0 }
   const n = now()
   const soon = n + 3 * 24 * 3600
   for (const t of tasks) {
@@ -134,6 +141,10 @@ export function countTasks(tasks: Task[]): TaskCounts {
       continue
     }
     if (t.status === 'cancelled') continue
+    if (t.status === 'archived') {
+      c.archived++
+      continue
+    }
     if (t.kind === 'asked_by_me') c.asked_by_me++
     else if (t.kind === 'team_client') c.team_client++
     else c.on_me++
@@ -174,6 +185,7 @@ export const STATUS_WORD: Record<string, string> = {
   in_progress: 'Doing',
   done: 'Done',
   cancelled: 'Cancelled',
+  archived: 'Archived',
 }
 
 export function shortDate(ts: number): string {

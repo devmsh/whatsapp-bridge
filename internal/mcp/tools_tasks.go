@@ -39,7 +39,7 @@ func toolLinkTaskMessage() mcp.Tool {
 
 func toolListTasks() mcp.Tool {
 	return mcp.NewTool("wa_list_tasks",
-		mcp.WithDescription("List existing tasks (id, title, status, assignee, due). Use before creating to avoid duplicates and to find a task to link a message to. Optionally filter to tasks linked to a chat."),
+		mcp.WithDescription("List existing tasks (id, title, status, assignee, due). Status is open, in_progress, done, cancelled or archived (an open task with no action for 90 days). Use before creating to avoid duplicates and to find a task to link a message to. Optionally filter to tasks linked to a chat."),
 		mcp.WithString("chat_jid", mcp.Description("Optional: only tasks linked to this chat")),
 		mcp.WithToolAnnotation(mcp.ToolAnnotation{ReadOnlyHint: mcp.ToBoolPtr(true)}),
 	)

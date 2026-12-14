@@ -135,6 +135,10 @@ func (m *MeetingScanner) Start() {
 }
 
 func (m *MeetingScanner) tick() {
+	// The meetings feature is off: no rule pass, no model call.
+	if !m.s.store.FeatureOn(db.FeatureMeetings) {
+		return
+	}
 	m.mu.Lock()
 	m.lastTickedAt = time.Now().Unix()
 	busy := m.running

@@ -57,6 +57,7 @@ func (s *Server) StartProfiler() {
 	s.meetingScan.Start()
 	s.embedder.Start()
 	s.startDebugHousekeeping()
+	s.startTaskArchiver()
 }
 
 // NewServer creates a new API server. webFS is the embedded web UI (may be nil).
@@ -98,6 +99,7 @@ func (s *Server) registerRoutes() {
 	// Health
 	s.mux.HandleFunc("/api/v2/health", s.handleHealth)
 	s.mux.HandleFunc("/api/v2/capabilities", s.handleCapabilities)
+	s.mux.HandleFunc("/api/v2/features", s.handleFeatures)
 
 	// Debugging: what the background services did, and every model call.
 	s.mux.HandleFunc("/api/v2/debug/overview", s.handleDebugOverview)
@@ -212,6 +214,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v2/circles/recommendations/dismiss", s.handleRecDismiss)
 	s.mux.HandleFunc("/api/v2/circles/recommendations/restore", s.handleRecRestore)
 	s.mux.HandleFunc("/api/v2/circles/recommendations/apply", s.handleRecApply)
+	s.mux.HandleFunc("/api/v2/circles/recommendations/skip", s.handleRecSkip)
 	s.mux.HandleFunc("/api/v2/circles/for-member", s.handleCircleForMember)
 	s.mux.HandleFunc("/api/v2/circles/unassigned", s.handleCircleUnassigned)
 	s.mux.HandleFunc("/api/v2/circles/recent", s.handleCircleRecent)
@@ -220,13 +223,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v2/circles/", s.handleCircleByID)
 
 	// Meetings (prepared meetings: agenda, requirements, cross-chat trail)
-	s.mux.HandleFunc("/api/v2/meetings", s.handleMeetings)
-	s.mux.HandleFunc("/api/v2/meetings/extract", s.handleMeetingExtract)
-	s.mux.HandleFunc("/api/v2/meetings/scan", s.handleMeetingScan)
-	s.mux.HandleFunc("/api/v2/meetings/chats", s.handleMeetingChats)
-	s.mux.HandleFunc("/api/v2/meetings/resync-circles", s.handleMeetingsResyncCircles)
-	s.mux.HandleFunc("/api/v2/meetings/refresh", s.handleMeetingRefresh)
-	s.mux.HandleFunc("/api/v2/meetings/", s.handleMeetingByID)
+	s.mux.HandleFunc("/api/v2/meetings", s.requireFeature(db.FeatureMeetings, s.handleMeetings))
+	s.mux.HandleFunc("/api/v2/meetings/extract", s.requireFeature(db.FeatureMeetings, s.handleMeetingExtract))
+	s.mux.HandleFunc("/api/v2/meetings/scan", s.requireFeature(db.FeatureMeetings, s.handleMeetingScan))
+	s.mux.HandleFunc("/api/v2/meetings/chats", s.requireFeature(db.FeatureMeetings, s.handleMeetingChats))
+	s.mux.HandleFunc("/api/v2/meetings/resync-circles", s.requireFeature(db.FeatureMeetings, s.handleMeetingsResyncCircles))
+	s.mux.HandleFunc("/api/v2/meetings/refresh", s.requireFeature(db.FeatureMeetings, s.handleMeetingRefresh))
+	s.mux.HandleFunc("/api/v2/meetings/", s.requireFeature(db.FeatureMeetings, s.handleMeetingByID))
 
 	// Embedding filter (message vectors + meeting classifier)
 	s.mux.HandleFunc("/api/v2/embeddings/status", s.handleEmbeddingsStatus)

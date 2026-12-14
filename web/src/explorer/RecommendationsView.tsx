@@ -150,9 +150,57 @@ function RecCard({
   const [busy, setBusy] = useState(false)
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState('')
+  // The last item rejected on this card, so a wrong click can be undone.
+  const [undo, setUndo] = useState<{ key: string; label: string } | null>(null)
+  // Refs of items handled on this card, hidden until the list reloads.
+  const [gone, setGone] = useState<Set<string>>(new Set())
 
-  const groups = rec.members.filter((m) => m.type === 'group')
-  const people = rec.members.filter((m) => m.type === 'contact')
+  const members = rec.members.filter((m) => !gone.has(m.ref))
+  const groups = members.filter((m) => m.type === 'group')
+  const people = members.filter((m) => m.type === 'contact')
+  // One by one makes sense when there is a choice to make.
+  const perItem = members.length > 1 && rec.kind !== 'activity'
+
+  // addOne puts a single item into the suggested circle.
+  async function addOne(m: RecMember) {
+    if (busy || !rec.circle_id) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.applyRecommendation('', rec.circle_id, [m])
+      setGone((g) => new Set(g).add(m.ref))
+      onApplied()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // skipOne rejects a single item. It does not come back.
+  async function skipOne(m: RecMember) {
+    if (busy) return
+    setError('')
+    setGone((g) => new Set(g).add(m.ref))
+    try {
+      const r = await api.skipRecommendationMember(rec.id, rec.circle_id, m.ref)
+      setUndo({ key: r.key, label: m.label })
+    } catch (e) {
+      setGone((g) => {
+        const n = new Set(g)
+        n.delete(m.ref)
+        return n
+      })
+      setError(e instanceof Error ? e.message : 'Could not remove')
+    }
+  }
+
+  async function undoSkip() {
+    if (!undo) return
+    await api.restoreRecommendation(undo.key).catch(() => {})
+    setUndo(null)
+    onApplied() // reload brings the item back
+  }
 
   async function apply() {
     if (busy) return
@@ -165,7 +213,7 @@ function RecCard({
         const created = await api.createCircle(name.trim() || rec.name || 'Circle', rec.color || '#22c55e')
         circleId = createdId = created.id
       }
-      if (circleId) await api.applyRecommendation(rec.id, circleId, rec.members)
+      if (circleId) await api.applyRecommendation(rec.id, circleId, members)
       // Opening the circle only makes sense for a new one.
       onApplied(rec.type === 'new_circle' ? circleId : undefined)
     } catch (e) {
@@ -183,7 +231,7 @@ function RecCard({
     setBusy(true)
     setError('')
     try {
-      await api.applyRecommendation(rec.id, circleId, rec.members)
+      await api.applyRecommendation(rec.id, circleId, members)
       onApplied()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not add')
@@ -221,28 +269,52 @@ function RecCard({
         </button>
       </div>
 
-      <div className="mb-3 flex flex-wrap gap-1.5">
-        {groups.map((m) => (
-          <Chip key={'g' + m.ref} icon="#" label={m.label} tone="sky" />
-        ))}
-        {people.map((m) => (
-          <Chip key={'c' + m.ref} icon="@" label={m.label} tone="neutral" />
-        ))}
-      </div>
+      {perItem ? (
+        <div className="mb-3 flex flex-col divide-y divide-neutral-800/70">
+          {[...groups, ...people].map((m) => (
+            <ItemRow
+              key={m.type + m.ref}
+              member={m}
+              busy={busy}
+              onAdd={rec.circle_id ? () => addOne(m) : undefined}
+              onSkip={() => skipOne(m)}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          {groups.map((m) => (
+            <Chip key={'g' + m.ref} icon="#" label={m.label} tone="sky" />
+          ))}
+          {people.map((m) => (
+            <Chip key={'c' + m.ref} icon="@" label={m.label} tone="neutral" />
+          ))}
+        </div>
+      )}
+      {undo && (
+        <div className="mb-2 text-xs text-neutral-500">
+          Removed <span dir="auto">“{undo.label}”</span>.{' '}
+          <button onClick={undoSkip} className="text-neutral-300 underline hover:text-white">
+            Undo
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={apply}
-          disabled={busy}
+          disabled={busy || members.length === 0}
           className="rounded-lg bg-emerald-500 px-4 py-1.5 text-sm font-medium text-neutral-950 transition hover:bg-emerald-400 disabled:opacity-50"
         >
           {busy
             ? 'Adding…'
             : rec.type === 'new_circle'
-              ? `Create circle (${rec.members.length})`
+              ? `Create circle (${members.length})`
               : rec.kind === 'activity'
                 ? `Add to ${circleName(circles, rec.circle_id)}`
-                : `Add ${rec.members.length}`}
+                : members.length === 1
+                  ? 'Add 1'
+                  : `Add all ${members.length}`}
         </button>
         {(rec.type === 'new_circle' || rec.kind === 'activity') &&
           (picking ? (
@@ -423,6 +495,53 @@ function UncoveredRow({
           </button>
         </span>
       )}
+    </div>
+  )
+}
+
+// ItemRow is one suggested group or person, with its own reason and its
+// own Add and ✕, so each one can be taken or rejected alone.
+function ItemRow({
+  member,
+  busy,
+  onAdd,
+  onSkip,
+}: {
+  member: RecMember
+  busy: boolean
+  onAdd?: () => void
+  onSkip: () => void
+}) {
+  const isGroup = member.type === 'group'
+  return (
+    <div className="flex items-center gap-2 py-1.5">
+      <span className={'w-3 text-xs ' + (isGroup ? 'text-sky-400' : 'text-neutral-500')}>
+        {isGroup ? '#' : '@'}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div dir="auto" className="truncate text-sm text-neutral-200" title={member.label}>
+          {member.label}
+        </div>
+        {member.why && <div className="truncate text-[11px] text-neutral-500">{member.why}</div>}
+      </div>
+      {onAdd && (
+        <button
+          onClick={onAdd}
+          disabled={busy}
+          className="shrink-0 rounded-md bg-emerald-500/90 px-2 py-0.5 text-[11px] font-medium text-neutral-950 hover:bg-emerald-400 disabled:opacity-50"
+        >
+          Add
+        </button>
+      )}
+      <button
+        onClick={onSkip}
+        disabled={busy}
+        title="Not this one. It will not be suggested again."
+        aria-label={'Reject ' + member.label}
+        className="shrink-0 rounded-md border border-neutral-700 px-2 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-50"
+      >
+        ✕
+      </button>
     </div>
   )
 }

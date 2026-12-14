@@ -320,7 +320,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     title             TEXT    NOT NULL,
     description       TEXT    NOT NULL DEFAULT '',
-    status            TEXT    NOT NULL DEFAULT 'open',   -- open | in_progress | done | cancelled
+    status            TEXT    NOT NULL DEFAULT 'open',   -- open | in_progress | done | cancelled | archived
     priority          TEXT    NOT NULL DEFAULT 'normal', -- low | normal | high
     assignee_jid      TEXT    NOT NULL DEFAULT '',
     creator_jid       TEXT    NOT NULL DEFAULT '',

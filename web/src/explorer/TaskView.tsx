@@ -245,6 +245,23 @@ export function TaskView({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-1">
+        {task.status === 'archived' && (
+          <section
+            aria-label="Archived"
+            className="mt-3.5 flex items-center gap-2 rounded-[10px] border border-neutral-700 bg-neutral-900 p-3 text-[13px]"
+          >
+            <p className="flex-1 text-neutral-300">
+              Archived{task.archived_at ? ' on ' + shortDate(task.archived_at) : ''}. Nothing happened on it for 90 days.
+            </p>
+            <button
+              onClick={() => safe(() => api.bringBackTask(taskId))}
+              title="Put it back in its list with 90 new days"
+              className="shrink-0 rounded-md border border-emerald-600 px-2.5 py-1 text-[12.5px] font-semibold text-emerald-600 hover:bg-neutral-800"
+            >
+              Bring back
+            </button>
+          </section>
+        )}
         {!done && task.maybe_done && (
           <MaybeDoneBox
             md={task.maybe_done}
@@ -296,6 +313,7 @@ export function TaskView({
               <option value="open">Open</option>
               <option value="done">Done</option>
               {task.status === 'cancelled' && <option value="cancelled">Cancelled</option>}
+              {task.status === 'archived' && <option value="archived">Archived</option>}
             </select>
           </span>
           <span className="text-neutral-400">Due</span>

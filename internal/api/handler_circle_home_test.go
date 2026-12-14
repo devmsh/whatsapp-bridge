@@ -130,6 +130,7 @@ func TestCircleHome(t *testing.T) {
 // every circle, and the next meeting rolls up to the parent.
 func TestCircleCounts(t *testing.T) {
 	s, st := tasksServer(t)
+	st.SetFeature(db.FeatureMeetings, true) // this test checks the next meeting
 	now := time.Now().Unix()
 	parent, _ := st.CreateCircle("BIV", "#111", "")
 	child, _ := st.CreateCircle("ZOD", "#222", "")
@@ -205,5 +206,21 @@ func TestManualTaskTakesChatCircle(t *testing.T) {
 	call(t, s.handleTasks, "POST", "/api/v2/tasks", map[string]any{"title": "y", "circle_id": c.ID}, &tk)
 	if len(tk.CircleLinks) != 1 || tk.CircleLinks[0].Source != db.LinkManual {
 		t.Fatalf("links %+v", tk.CircleLinks)
+	}
+}
+
+// TestCircleCountsMeetingsOff: with the meetings flag off, no row shows a
+// next meeting.
+func TestCircleCountsMeetingsOff(t *testing.T) {
+	s, st := tasksServer(t)
+	c, _ := st.CreateCircle("Solo", "#333", "")
+	st.AddCircleMember(c.ID, db.MemberGroup, "g1@g.us")
+	st.DB.Exec(`INSERT INTO meetings (title, status, starts_at) VALUES ('Sync', 'confirmed', ?)`, time.Now().Unix()+86400)
+	var rows []db.CircleRowCounts
+	call(t, s.handleCircleCounts, "GET", "/api/v2/circles/counts", nil, &rows)
+	for _, r := range rows {
+		if r.NextMeeting != 0 {
+			t.Fatalf("meetings off: next meeting must be 0, got %d", r.NextMeeting)
+		}
 	}
 }

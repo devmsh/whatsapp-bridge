@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"whatsapp-bridge-v2/internal/db"
+	"whatsapp-bridge-v2/internal/reco"
 )
 
 // TestRecApplyToExistingCircle — "Add to circle…" puts a new-circle
@@ -112,5 +113,33 @@ func TestCircleMembersHideHiddenChats(t *testing.T) {
 	}
 	if len(groups) != 1 {
 		t.Fatalf("groups = %d, want 1", len(groups))
+	}
+}
+
+// TestRecSkipOneItem: rejecting one item hides only that item, for that
+// circle, and restore brings it back.
+func TestRecSkipOneItem(t *testing.T) {
+	s, _ := tasksServer(t)
+	var out struct {
+		Key string `json:"key"`
+	}
+	body := map[string]any{"id": "groups:7", "circle_id": 7, "ref": "a@g.us"}
+	if code := call(t, s.handleRecSkip, "POST", "/api/v2/circles/recommendations/skip", body, &out); code != 200 {
+		t.Fatalf("skip: %d", code)
+	}
+	rec := reco.Recommendation{ID: "kw:7", CircleID: 7, Members: []reco.RecMember{
+		{Type: "group", Ref: "a@g.us"}, {Type: "group", Ref: "b@g.us"},
+	}}
+	got := dropSkipped(rec, s.loadDismissedRecs())
+	if len(got) != 1 || got[0].Ref != "b@g.us" {
+		t.Fatalf("want only b@g.us (skip is per circle, any kind), got %v", got)
+	}
+	other := reco.Recommendation{ID: "groups:8", CircleID: 8, Members: rec.Members}
+	if n := len(dropSkipped(other, s.loadDismissedRecs())); n != 2 {
+		t.Fatalf("another circle must keep both, got %d", n)
+	}
+	call(t, s.handleRecRestore, "POST", "/api/v2/circles/recommendations/restore", map[string]any{"id": out.Key}, nil)
+	if n := len(dropSkipped(rec, s.loadDismissedRecs())); n != 2 {
+		t.Fatalf("restore must bring it back, got %d", n)
 	}
 }

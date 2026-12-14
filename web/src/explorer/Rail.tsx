@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useFeature } from '../features'
 
 // The left navigation: WhatsApp's new labelled sidebar.
 //
@@ -223,6 +224,7 @@ export default function Rail({
     })
   }
 
+  const meetingsOn = useFeature('meetings')
   const primary: Entry[] = [
     { id: 'chats', label: 'Chats', icon: RAIL_ICONS.chats, badge: unreadChats },
     { id: 'mentions', label: 'Mentions', icon: RAIL_ICONS.mentions, badge: mentionsCount },
@@ -231,7 +233,9 @@ export default function Rail({
   // Bridge-only surfaces. Grouped apart on purpose.
   const ours: Entry[] = [
     { id: 'circles', label: 'Circles', icon: RAIL_ICONS.circles },
-    { id: 'meetings', label: 'Meetings', icon: RAIL_ICONS.meetings, badge: upcomingMeetings, quiet: true },
+    ...(meetingsOn
+      ? [{ id: 'meetings' as const, label: 'Meetings', icon: RAIL_ICONS.meetings, badge: upcomingMeetings, quiet: true }]
+      : []),
     { id: 'tasks', label: 'Tasks', icon: RAIL_ICONS.tasks, badge: openTasks },
   ]
   const filed: Entry[] = [

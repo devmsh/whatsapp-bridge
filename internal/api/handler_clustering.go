@@ -111,7 +111,7 @@ func (s *Server) collectClusterCandidates(circleID int64) ([]db.Task, error) {
 		if t.ReviewStatus == db.ReviewRejected {
 			continue
 		}
-		if t.Status == db.TaskDone || t.Status == db.TaskCancelled {
+		if t.Status == db.TaskDone || t.Status == db.TaskCancelled || t.Status == db.TaskArchived {
 			continue
 		}
 		if t.ParentID != nil {

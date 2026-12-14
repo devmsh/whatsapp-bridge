@@ -1097,7 +1097,7 @@ func openTasks(store *db.Store, chatJID string) []OpenTask {
 		LEFT JOIN contacts c ON c.jid = t.assignee_jid
 		LEFT JOIN contacts cr ON cr.jid = t.creator_jid
 		LEFT JOIN task_circles tc ON tc.task_id = t.id
-		WHERE t.status != 'done' AND t.review_status != 'rejected'
+		WHERE t.status NOT IN ('done','archived') AND t.review_status != 'rejected'
 		  AND (t.origin_chat_jid = ?1
 		       OR tc.circle_id IN (SELECT circle_id FROM circle_members
 		                            WHERE member_type = 'group' AND member_ref = ?1)

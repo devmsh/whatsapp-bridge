@@ -3,6 +3,7 @@ import { api, type Circle } from '../api'
 import { pickColor } from './colors'
 import { CircleTree, type RowCounts } from './circles/CircleTree'
 import { descendantIds } from './circleTree'
+import { useFeature } from '../features'
 
 // CirclesPanel is the Circles page sidebar: the shared circle tree (search,
 // recent, counts per row) with a create box, and Suggestions and Unsorted
@@ -33,6 +34,7 @@ export function CirclesPanel({
   onCreated: (c: Circle) => void
   onChanged: () => void
 }) {
+  const meetingsOn = useFeature('meetings')
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -141,7 +143,7 @@ export function CirclesPanel({
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] text-neutral-400" aria-hidden="true">
           <span className="rounded-full bg-red-500/15 px-1.5 font-bold text-red-400">2</span> need you
           <span className="rounded-full bg-neutral-800 px-1.5 font-bold text-neutral-300">5</span> open tasks
-          <span>Mon = next meeting</span>
+          {meetingsOn && <span>Mon = next meeting</span>}
         </div>
       </div>
 

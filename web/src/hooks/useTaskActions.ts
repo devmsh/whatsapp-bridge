@@ -130,7 +130,20 @@ export function useTaskActions(tasks: Task[], onChanged: () => void) {
     [onChanged, setToast],
   )
 
+  // bringBack moves an archived task back to open. The server gives it 90
+  // new days. No Undo: the sweep archives it again only after 90 days.
+  const bringBack = useCallback(
+    (t: Task) => {
+      patch(t.id, { status: 'open' })
+      hold(t.id, 1200)
+      void run(() => api.bringBackTask(t.id))
+      setToast({ msg: 'Brought back. It has 90 new days.' })
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onChanged, setToast],
+  )
+
   // view applies the overrides to the loaded list.
   const view = tasks.map((t) => (overrides[t.id] ? { ...t, ...overrides[t.id] } : t))
-  return { view, linger, leaving, toast, setToast, toggleDone, reject, restore }
+  return { view, linger, leaving, toast, setToast, toggleDone, reject, restore, bringBack }
 }

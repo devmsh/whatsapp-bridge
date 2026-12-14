@@ -6,6 +6,7 @@ import { Avatar, Icon, TaskRow, Toast } from './TaskRow'
 import { TaskChips } from './TasksSidebar'
 import { TaskView } from './TaskView'
 import { scopeIds } from './circleTree'
+import { taskInFocus } from './circles/focusScope'
 import { openCircle } from './circles/CircleLinks'
 import {
   VIEW_TEXT,
@@ -69,7 +70,28 @@ export function TasksView({
   onOpenChat: (jid: string, draft?: string) => void
   onOpenMessage: (chatJid: string, messageId: string, ts: number) => void
 }) {
-  const acts = useTaskActions(tasks, onChanged)
+  // The Archived view has its own list: the normal task list (`tasks`)
+  // leaves archived tasks out, so ask the server for them here.
+  const archivedView = selection.kind === 'view' && selection.view === 'archived'
+  const [archived, setArchived] = useState<Task[] | null>(null)
+  useEffect(() => {
+    if (!archivedView) return
+    let live = true
+    api
+      .tasks({ status: 'archived' })
+      .then((t) => live && setArchived(t || []))
+      .catch(() => live && setArchived([]))
+    return () => {
+      live = false
+    }
+  }, [archivedView, version])
+  // Under Focus, only the Focus circle's archived tasks.
+  const archivedShown = useMemo(
+    () => (!archived ? [] : focus ? archived.filter((t) => taskInFocus(t, focus.id)) : archived),
+    [archived, focus],
+  )
+  const isLoaded = archivedView ? archived !== null : loaded
+  const acts = useTaskActions(archivedView ? archivedShown : tasks, onChanged)
   const [creating, setCreating] = useState(false)
   const [newTitle, setNewTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -176,7 +198,7 @@ export function TasksView({
     'cursor-pointer rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-[12.5px] text-neutral-200 outline-none'
 
   let body: React.ReactNode
-  if (!loaded && !failed) {
+  if (!isLoaded && !failed) {
     body = [62, 48, 56].map((w, i) => (
       <div key={i} className="mb-1.5 rounded-xl border border-neutral-800 p-3">
         <div className="my-1.5 h-2.5 animate-pulse rounded bg-neutral-800" style={{ width: w + '%' }} />
@@ -245,7 +267,9 @@ export function TasksView({
               onOpen={() => onSelectTask(t.id)}
               onToggleDone={() => acts.toggleDone(t)}
               onReject={view === 'rejected' ? undefined : () => acts.reject(t)}
-              onRestore={view === 'rejected' ? () => acts.restore(t) : undefined}
+              onRestore={
+                view === 'rejected' ? () => acts.restore(t) : view === 'archived' ? () => acts.bringBack(t) : undefined
+              }
               onOpenChat={() => onOpenMessage(t.origin_chat_jid, t.origin_message_id, t.requested_at || 0)}
             />
           ))}
@@ -271,8 +295,8 @@ export function TasksView({
                 {text.title}
               </div>
               <div className="text-xs text-neutral-500">
-                {loaded && shown > 0
-                  ? `${shown} ${view === 'done' || view === 'rejected' ? (shown === 1 ? 'task' : 'tasks') : 'open'} · `
+                {isLoaded && shown > 0
+                  ? `${shown} ${view === 'done' || view === 'rejected' || view === 'archived' ? (shown === 1 ? 'task' : 'tasks') : 'open'} · `
                   : ''}
                 {text.hint}
               </div>
@@ -298,7 +322,7 @@ export function TasksView({
               + New
             </button>
           </div>
-          {loaded && list.length > 0 && (
+          {isLoaded && list.length > 0 && (
             <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[12.5px] text-neutral-400">
               <label className="flex items-center gap-1.5">
                 Group

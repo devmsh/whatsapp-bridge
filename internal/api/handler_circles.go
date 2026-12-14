@@ -58,6 +58,12 @@ func (s *Server) handleCircleRecommendations(w http.ResponseWriter, r *http.Requ
 	hidden := []reco.Recommendation{}
 	acts, others := 0, 0
 	for _, rec := range all {
+		if !dismissed[rec.ID] {
+			rec.Members = dropSkipped(rec, dismissed)
+			if len(rec.Members) == 0 {
+				continue // every item was rejected one by one
+			}
+		}
 		switch {
 		case dismissed[rec.ID]:
 			hidden = append(hidden, rec)
@@ -81,6 +87,63 @@ func (s *Server) handleCircleRecommendations(w http.ResponseWriter, r *http.Requ
 		"hidden":    hidden,
 		"uncovered": map[string]any{"count": len(uncovered), "chats": uncovered},
 	})
+}
+
+// maxRecMembers caps the items shown on one suggestion card.
+const maxRecMembers = 8
+
+// skipKey names one rejected item. For a suggestion that adds to a circle
+// it is tied to the circle, so the item is not suggested to that circle
+// again by any kind of suggestion. For a new circle it is tied to the
+// suggestion.
+func skipKey(recID string, circleID int64, ref string) string {
+	if circleID > 0 {
+		return "skip:c" + strconv.FormatInt(circleID, 10) + ":" + ref
+	}
+	return "skip:" + recID + ":" + ref
+}
+
+// dropSkipped removes the items the user rejected one by one, and trims
+// the rest to maxRecMembers.
+func dropSkipped(rec reco.Recommendation, dismissed map[string]bool) []reco.RecMember {
+	out := []reco.RecMember{}
+	for _, m := range rec.Members {
+		if dismissed[skipKey(rec.ID, rec.CircleID, m.Ref)] {
+			continue
+		}
+		out = append(out, m)
+		if len(out) == maxRecMembers {
+			break
+		}
+	}
+	return out
+}
+
+// handleRecSkip rejects one item of a suggestion. It returns the key, so
+// the UI can undo it with the restore call.
+// POST /api/v2/circles/recommendations/skip  body {"id": "...", "circle_id": 2, "ref": "..."}
+func (s *Server) handleRecSkip(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ID       string `json:"id"`
+		CircleID int64  `json:"circle_id"`
+		Ref      string `json:"ref"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Ref == "" || (req.ID == "" && req.CircleID == 0) {
+		jsonError(w, 400, "ref and id or circle_id required")
+		return
+	}
+	key := skipKey(req.ID, req.CircleID, req.Ref)
+	set := s.loadDismissedRecs()
+	set[key] = true
+	if err := s.saveDismissedRecs(set); err != nil {
+		jsonError(w, 500, err.Error())
+		return
+	}
+	jsonOK(w, map[string]any{"success": true, "key": key})
 }
 
 // maxActivityRecs caps the activity cards shown at the top.

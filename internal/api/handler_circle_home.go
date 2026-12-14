@@ -27,6 +27,14 @@ func (s *Server) handleCircleHome(w http.ResponseWriter, r *http.Request, id int
 		jsonError(w, 404, "circle not found")
 		return
 	}
+	if !s.store.FeatureOn(db.FeatureMeetings) {
+		// Meetings feature off: the page shows no meetings.
+		h.Meetings = db.HomeMeetings{Upcoming: []db.HomeMeeting{}, Recent: []db.HomeMeeting{}, NoTime: []db.HomeMeeting{}}
+		h.Counts.MeetingsNext14d = 0
+		for i := range h.Children {
+			h.Children[i].Counts.MeetingsNext14d = 0
+		}
+	}
 	jsonOK(w, h)
 }
 
@@ -58,6 +66,11 @@ func (s *Server) handleCircleCounts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		jsonError(w, 500, err.Error())
 		return
+	}
+	if !s.store.FeatureOn(db.FeatureMeetings) {
+		for i := range out {
+			out[i].NextMeeting = 0 // meetings feature off
+		}
 	}
 	jsonOK(w, out)
 }

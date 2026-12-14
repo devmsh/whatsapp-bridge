@@ -226,8 +226,10 @@ type TaskCounts struct {
 	TeamClient int `json:"team_client"`
 	Done       int `json:"done"`
 	NotATask   int `json:"not_a_task"`
-	Overdue    int `json:"overdue"`
-	DueSoon    int `json:"due_soon"`
+	// Archived counts tasks the 90-day sweep archived. They are not open.
+	Archived int `json:"archived"`
+	Overdue  int `json:"overdue"`
+	DueSoon  int `json:"due_soon"`
 	// MaybeDone counts open tasks with proof waiting for a yes or no. The
 	// API fills it (CountMaybeDone), with the private-mode rule.
 	MaybeDone int `json:"maybe_done"`
@@ -274,6 +276,10 @@ func (s *Store) CountTasks(chat string, keep func(id int64, originChat string) b
 			continue
 		}
 		if status == TaskCancelled {
+			continue
+		}
+		if status == TaskArchived {
+			c.Archived++
 			continue
 		}
 		switch kind {

@@ -60,6 +60,7 @@ type RecMember struct {
 	Type  string `json:"type"` // "group" | "contact"
 	Ref   string `json:"ref"`
 	Label string `json:"label"`
+	Why   string `json:"why,omitempty"` // short reason for this one item
 }
 
 // Recommendation is one actionable suggestion.
@@ -93,7 +94,7 @@ func init() {
 		"public", "family", "friends", "work", "project", "projects", "company", "office", "staff",
 		"daily", "weekly", "meeting", "meetings", "room", "discussion", "announcements", "announcement",
 		// generic business descriptors that span unrelated ventures
-		"platform", "app", "apps", "application", "tech", "technology", "brand", "branding",
+		"platform", "app", "apps", "application", "tech", "technology", "ai", "brand", "branding",
 		"marketing", "sales", "product", "products", "management", "mgmt", "leadership", "silo",
 		"silos", "demo", "label", "whitelabel", "structure", "process", "handover", "labs", "lab",
 		"holding", "ventures", "venture", "solutions", "services", "service", "consulting", "agency",
@@ -333,7 +334,7 @@ func (e *Engine) keywordRecs(activity map[string]chatStat) []Recommendation {
 			Type:     "add_to_circle",
 			CircleID: c.ID,
 			Title:    "Add keyword matches to “" + c.Name + "”",
-			Reason:   fmt.Sprintf("%d match this circle's keywords (%s).", len(sugg), strings.Join(c.Keywords, ", ")),
+			Reason:   fmt.Sprintf("These match this circle's keywords (%s).", strings.Join(c.Keywords, ", ")),
 			Score:    70 + float64(min(len(sugg), 10)),
 			Members:  members,
 		})
@@ -556,7 +557,10 @@ func (e *Engine) fillCircleRecs(
 				if p.named {
 					named++
 				}
-				members = append(members, RecMember{Type: "contact", Ref: p.ref, Label: partLabel[p.ref]})
+				members = append(members, RecMember{
+					Type: "contact", Ref: p.ref, Label: partLabel[p.ref],
+					Why: fmt.Sprintf("in %d of %d groups", p.count, ng),
+				})
 			}
 			score := 2*float64(len(people)) + 2*float64(named) + 1
 			out = append(out, Recommendation{
@@ -564,7 +568,7 @@ func (e *Engine) fillCircleRecs(
 				Type:     "add_to_circle",
 				CircleID: cid,
 				Title:    "Add key people to “" + circleNames[cid] + "”",
-				Reason:   fmt.Sprintf("%d people are in most of this circle's groups but aren't members yet.", len(people)),
+				Reason:   "These people are in most of this circle's groups but aren't members yet.",
 				Score:    score,
 				Members:  members,
 			})
@@ -587,27 +591,35 @@ func (e *Engine) fillCircleRecs(
 			if !activeWithin(activity, gj, now, staleAfter) {
 				continue // skip groups not used for two months
 			}
-			shared := ""
-			for t := range g.tokens {
+			var shared []string
+			for _, raw := range tokenize(g.name) {
+				t := strings.ToLower(raw)
 				if circleTokens[t] && !stop[t] {
-					shared = t
-					break
+					shared = append(shared, "“"+raw+"”")
 				}
 			}
-			if shared != "" {
-				relGroups = append(relGroups, RecMember{Type: "group", Ref: gj, Label: g.name})
+			if len(shared) > 0 {
+				relGroups = append(relGroups, RecMember{
+					Type: "group", Ref: gj, Label: g.name,
+					Why: "shares " + strings.Join(shared, ", "),
+				})
 			}
 		}
 		if len(relGroups) >= 1 {
-			if len(relGroups) > 6 {
-				relGroups = relGroups[:6]
+			// Most recently used first, so the list is stable between loads.
+			sort.SliceStable(relGroups, func(i, j int) bool {
+				return activity[relGroups[i].Ref].last > activity[relGroups[j].Ref].last
+			})
+			// Keep spares: the server drops items the user rejected one by one.
+			if len(relGroups) > 12 {
+				relGroups = relGroups[:12]
 			}
 			out = append(out, Recommendation{
 				ID:       "groups:" + strconv.FormatInt(cid, 10),
 				Type:     "add_to_circle",
 				CircleID: cid,
 				Title:    "Add related groups to “" + circleNames[cid] + "”",
-				Reason:   fmt.Sprintf("%d more groups share a name with this circle's groups.", len(relGroups)),
+				Reason:   "These groups share a word with this circle's groups.",
 				Score:    2.5 * float64(len(relGroups)),
 				Members:  relGroups,
 			})

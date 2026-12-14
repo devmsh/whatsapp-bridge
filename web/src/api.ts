@@ -680,7 +680,9 @@ export interface Tag {
   created_at: number
 }
 
-export type TaskStatus = 'open' | 'in_progress' | 'done' | 'cancelled'
+// archived: an open task with no action for 90 days. The server's daily
+// sweep sets it. The normal task list leaves archived tasks out.
+export type TaskStatus = 'open' | 'in_progress' | 'done' | 'cancelled' | 'archived'
 export type TaskReviewStatus = 'pending_review' | 'accepted' | 'rejected'
 
 export interface Task {
@@ -699,6 +701,8 @@ export interface Task {
   parent_id?: number | null
   created_at: number
   updated_at: number
+  archived_at?: number // when the sweep archived it (0 = not archived)
+  revived_at?: number // when the user brought it back (0 = never)
   requested_at?: number // when the work was asked (origin message time)
   message_count: number
   circle_ids?: number[]
@@ -761,6 +765,7 @@ export interface TaskCounts {
   team_client: number
   done: number
   not_a_task: number
+  archived: number // tasks the 90-day sweep archived
   overdue: number
   due_soon: number
   maybe_done: number // open tasks with proof waiting for a yes or no
@@ -1065,6 +1070,7 @@ export interface RecMember {
   type: 'group' | 'contact'
   ref: string
   label: string
+  why?: string // short reason for this one item
 }
 
 export interface Recommendation {
@@ -1744,6 +1750,8 @@ export const api = {
   // completion; dismiss removes the mark for good.
   settleMaybeDone: (id: number, action: 'confirm' | 'dismiss') =>
     postBody<Task>(`/api/v2/tasks/${id}/maybe-done`, { action }),
+  // Bring an archived task back to open. It gets 90 new days.
+  bringBackTask: (id: number) => postBody<Task>(`/api/v2/tasks/${id}/bring-back`, {}),
   reviewTask: (id: number, review: TaskReviewStatus) =>
     postBody<Task>(`/api/v2/tasks/${id}/review`, { review_status: review }),
   createTask: (body: {
@@ -2268,6 +2276,14 @@ export const api = {
   },
   dismissRecommendation: (id: string) =>
     postBody<{ success: boolean }>('/api/v2/circles/recommendations/dismiss', { id }),
+  // skipRecommendationMember rejects one item of a suggestion. Undo it with
+  // restoreRecommendation(key).
+  skipRecommendationMember: (id: string, circleId: number | undefined, ref: string) =>
+    postBody<{ success: boolean; key: string }>('/api/v2/circles/recommendations/skip', {
+      id,
+      circle_id: circleId || 0,
+      ref,
+    }),
   restoreRecommendation: (id: string) =>
     postBody<{ success: boolean }>('/api/v2/circles/recommendations/restore', { id }),
   // applyRecommendation adds members to a circle (the suggested one or any

@@ -12,6 +12,7 @@ import { CirclePickerModal } from './circles/CirclePicker'
 import { CircleFilterPill } from './circles/CircleFilterPill'
 import { chatInScope } from './circles/focusScope'
 import { scopeIds } from './circleTree'
+import { useFeature } from '../features'
 
 // ChatList shows the time-ordered list of chats. Search is handled by the
 // global SearchBar in the top bar — there's no per-list filter anymore.
@@ -128,7 +129,13 @@ export function ChatList({
   // per row, and refreshed when the chat list changes — meetings are created by
   // the extraction agent in the background, so this cannot be load-once.
   const [meetingChats, setMeetingChats] = useState<Set<string>>(new Set())
+  // Meetings feature off: no fetch, so the count stays 0 and the pill hides.
+  const meetingsOn = useFeature('meetings')
   useEffect(() => {
+    if (!meetingsOn) {
+      setMeetingChats(new Set())
+      return
+    }
     let cancelled = false
     api
       .meetingChats()
@@ -139,7 +146,7 @@ export function ChatList({
     return () => {
       cancelled = true
     }
-  }, [chats.length])
+  }, [chats.length, meetingsOn])
   // Chats carrying the Intro label. The LABEL is what this filter shows, not
   // the detector — so what you see is what was actually decided, by you or by
   // the classifier, and removing the label takes a chat out of the list. The

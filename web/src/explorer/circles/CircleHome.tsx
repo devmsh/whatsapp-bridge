@@ -33,6 +33,7 @@ import { readKept, writeKept, restoreCircle } from './archive'
 import { CirclePeople } from './CirclePeople'
 import { CircleSettingsTab, splitNotes } from './CircleSettingsTab'
 import { AddMembers } from './AddMembers'
+import { useFeature } from '../../features'
 
 const EMPTY: Task[] = []
 
@@ -178,6 +179,7 @@ export function CircleHome({
   onBack: () => void
   onDeleted: () => void
 }) {
+  const meetingsOn = useFeature('meetings')
   const [subs, setSubs] = useState(() => readSubs(circleId))
   const [home, setHome] = useState<HomeData | null>(null)
   const [failed, setFailed] = useState(false)
@@ -952,6 +954,9 @@ export function CircleHome({
         </div>
       )}
 
+      {/* Hidden while the meetings feature flag is off. */}
+      {meetingsOn && (
+        <>
       {sectionTitle('Meetings', undefined)}
       {home.meetings.upcoming.length + home.meetings.recent.length + home.meetings.no_time.length === 0 ? (
         <p className="text-sm text-neutral-400">No meetings in this circle yet.</p>
@@ -978,6 +983,8 @@ export function CircleHome({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
 
       {sectionTitle('Chats', `${home.chats.active.length} active`)}

@@ -14,6 +14,9 @@ const (
 	TaskInProgress = "in_progress"
 	TaskDone       = "done"
 	TaskCancelled  = "cancelled"
+	// TaskArchived: an open task with no life for 90 days. The daily sweep
+	// sets it (see task_archive.go). It is hidden from the normal lists.
+	TaskArchived = "archived"
 
 	RoleOrigin     = "origin"
 	RoleCompletion = "completion"
@@ -52,6 +55,10 @@ type Task struct {
 	ParentID  *int64 `json:"parent_id,omitempty"` // 2-level hierarchy; nil = top-level
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
+	// ArchivedAt is when the sweep archived the task (0 = not archived).
+	// RevivedAt is when the user brought it back (0 = never).
+	ArchivedAt int64 `json:"archived_at"`
+	RevivedAt  int64 `json:"revived_at"`
 	// RequestedAt is when the work was asked: the time of the origin message
 	// (else the first linked message, else created_at). It is computed.
 	RequestedAt  int64   `json:"requested_at"`
@@ -98,6 +105,7 @@ func taskColumns() string {
 		due_at, completed_at, origin_chat_jid, origin_message_id, review_status,
 		parent_id, COALESCE(evidence,''), COALESCE(engine,''),
 		COALESCE(confidence,0), COALESCE(kind,''), created_at, updated_at,
+		archived_at, revived_at,
 		COALESCE((SELECT MIN(m.timestamp) FROM messages m
 		          WHERE m.id = tasks.origin_message_id AND m.chat_jid = tasks.origin_chat_jid),
 		         (SELECT MIN(m.timestamp) FROM task_messages tm
@@ -111,7 +119,7 @@ func scanTask(sc scanner, t *Task) error {
 	if err := sc.Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeJID,
 		&t.CreatorJID, &t.DueAt, &t.CompletedAt, &t.OriginChatJID, &t.OriginMessageID,
 		&t.ReviewStatus, &parent, &t.Evidence, &t.Engine, &t.Confidence,
-		&t.Kind, &t.CreatedAt, &t.UpdatedAt, &t.RequestedAt); err != nil {
+		&t.Kind, &t.CreatedAt, &t.UpdatedAt, &t.ArchivedAt, &t.RevivedAt, &t.RequestedAt); err != nil {
 		return err
 	}
 	if parent.Valid {
@@ -286,6 +294,11 @@ func (s *Store) ListTasksFiltered(f TaskFilter) ([]Task, error) {
 	if f.Status != "" {
 		conds = append(conds, "status = ?")
 		args = append(args, f.Status)
+	} else {
+		// No status asked: every task except archived ones. An archived
+		// task shows only when the caller asks for status "archived".
+		conds = append(conds, "status != ?")
+		args = append(args, TaskArchived)
 	}
 	if f.Assignee != "" {
 		conds = append(conds, "assignee_jid = ?")
@@ -335,6 +348,7 @@ func (s *Store) TasksInCircle(circleID int64, subs bool) ([]Task, error) {
 	}
 	rows, err := s.DB.Query(`SELECT `+taskColumns()+` FROM tasks WHERE id IN (
 		SELECT task_id FROM task_circles WHERE circle_id IN (`+strings.Join(placeholders, ",")+`))
+		AND status != 'archived'
 		ORDER BY updated_at DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -356,12 +370,26 @@ func (s *Store) UpdateTask(t *Task) error {
 	}
 	// Acting on a task accepts it: a pending task that the user edits or
 	// marks done is no longer waiting for review.
+	//
+	// Archive marks (the right side reads the OLD row):
+	//   - archived -> open or in_progress is a "bring back": revived_at = now,
+	//     so the task gets 90 new days and the next sweep leaves it alone.
+	//   - a task that becomes archived gets archived_at = now; one that stays
+	//     archived keeps its date; any other status clears archived_at.
 	_, err := s.DB.Exec(`UPDATE tasks SET title=?, description=?, status=?, priority=?,
 		assignee_jid=?, due_at=?, completed_at=?, kind=?, updated_at=?,
-		review_status = CASE WHEN review_status = ? THEN ? ELSE review_status END
+		review_status = CASE WHEN review_status = ? THEN ? ELSE review_status END,
+		revived_at = CASE WHEN status = 'archived' AND ? IN ('open','in_progress')
+		                  THEN ? ELSE revived_at END,
+		archived_at = CASE WHEN ? != 'archived' THEN 0
+		                   WHEN status = 'archived' THEN archived_at
+		                   ELSE ? END
 		WHERE id=?`,
 		t.Title, t.Description, t.Status, t.Priority, t.AssigneeJID, t.DueAt, completedAt,
-		t.Kind, now, ReviewPending, ReviewAccepted, t.ID)
+		t.Kind, now, ReviewPending, ReviewAccepted,
+		t.Status, now,
+		t.Status, now,
+		t.ID)
 	return err
 }
 

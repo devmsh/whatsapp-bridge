@@ -2,17 +2,21 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"whatsapp-bridge-v2/internal/db"
 )
 
-// handleMentionsList returns every message where the user was @-mentioned,
+// handleMentionsList returns the messages from the last 14 days where the user was @-mentioned,
 // newest first, each with a little context: the message right before it and
 // right after it in that chat — or two messages before, when the mention is
 // the last message in the chat (there's nothing after it yet).
 //
 // Same privacy rule as Starred: hidden chats are filtered out here, not left
 // to the client. Dismissed mentions are filtered out too.
+// mentionsMaxAge: the Mentions page shows only the last 14 days.
+const mentionsMaxAge = 14 * 24 * time.Hour
+
 func (s *Server) handleMentionsList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w)
@@ -20,7 +24,8 @@ func (s *Server) handleMentionsList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pats := s.client.SelfMentionPatterns()
-	mentions, err := s.store.ListSelfMentions(pats, 200)
+	since := time.Now().Add(-mentionsMaxAge).Unix()
+	mentions, err := s.store.ListSelfMentions(pats, since, 200)
 	if err != nil {
 		jsonError(w, 500, err.Error())
 		return

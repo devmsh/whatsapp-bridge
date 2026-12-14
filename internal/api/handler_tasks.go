@@ -12,6 +12,9 @@ import (
 // handleTasks: GET list (filters), POST create.
 // GET /api/v2/tasks?status=&assignee=&kind=&chat=&circle=&subs=&review=
 //
+// With no status, archived tasks are left out. status=archived lists only
+// them.
+//
 // chat keeps tasks made in the chat or with a linked message in it (both DM
 // forms). kind is on_me | asked_by_me | team_client.
 func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
@@ -241,6 +244,8 @@ func (s *Server) handleTaskByID(w http.ResponseWriter, r *http.Request) {
 		s.handleTaskReview(w, r, id)
 	case "maybe-done":
 		s.handleTaskMaybeDone(w, r, id)
+	case "bring-back":
+		s.handleTaskBringBack(w, r, id)
 	default:
 		s.handleTaskEntity(w, r, id)
 	}
@@ -305,6 +310,38 @@ func (s *Server) handleTaskMaybeDone(w http.ResponseWriter, r *http.Request, id 
 	}
 	if err != nil {
 		jsonError(w, 409, err.Error())
+		return
+	}
+	full, _ := s.store.GetTask(id)
+	priv.stripMaybeDone(full)
+	jsonOK(w, full)
+}
+
+// handleTaskBringBack moves an archived task back to open. The task gets 90
+// new days from now, so the next sweep does not archive it again.
+// POST /api/v2/tasks/{id}/bring-back
+func (s *Server) handleTaskBringBack(w http.ResponseWriter, r *http.Request, id int64) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	t, err := s.store.GetTask(id)
+	if err != nil || t == nil {
+		jsonError(w, 404, "task not found")
+		return
+	}
+	priv := s.taskPrivacy(r)
+	if !priv.keep(t.ID, t.OriginChatJID) {
+		jsonError(w, 404, "task not found")
+		return
+	}
+	ok, err := s.store.BringBackTask(id)
+	if err != nil {
+		jsonError(w, 500, err.Error())
+		return
+	}
+	if !ok {
+		jsonError(w, 409, "task is not archived")
 		return
 	}
 	full, _ := s.store.GetTask(id)

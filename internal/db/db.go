@@ -82,6 +82,11 @@ func NewStore(path string) (*Store, error) {
 		// kind says who must act on a task: on_me | asked_by_me | team_client
 		// ("" = unknown). Old rows get it once from backfillTaskKinds.
 		`ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT ''`,
+		// archived_at: when the sweep archived an old open task (0 = not
+		// archived). revived_at: when the user brought it back; the task then
+		// gets 90 new days from this moment (see task_archive.go).
+		`ALTER TABLE tasks ADD COLUMN archived_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tasks ADD COLUMN revived_at INTEGER NOT NULL DEFAULT 0`,
 		// checked_ts is the live-meetings follow-up watermark: messages in the
 		// meeting's chats up to this time were already read for changes. Added
 		// after the meetings table shipped, so existing databases need it bolted

@@ -10,6 +10,7 @@ import {
   type ServiceRun,
 } from '../api'
 import { usePoll } from '../hooks/usePoll'
+import { useFeature } from '../features'
 
 // The Debugging screen: what the background services are doing, and why.
 //
@@ -38,6 +39,9 @@ const TABS: { id: Tab; label: string }[] = [
 
 export function DebugView() {
   const [tab, setTab] = useState<Tab>('services')
+  // The meeting scanner tab hides while the meetings feature flag is off.
+  const meetingsOn = useFeature('meetings')
+  const tabs = TABS.filter((t) => t.id !== 'meetings' || meetingsOn)
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-neutral-950">
@@ -47,7 +51,7 @@ export function DebugView() {
           What the background services are doing, and every question asked of a model.
         </p>
         <nav className="mt-3 flex gap-1 overflow-x-auto">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
@@ -66,7 +70,7 @@ export function DebugView() {
 
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         {tab === 'services' && <ServicesTab />}
-        {tab === 'meetings' && <MeetingScanTab />}
+        {tab === 'meetings' && meetingsOn && <MeetingScanTab />}
         {tab === 'runs' && <RunsTab />}
         {tab === 'model' && <ModelTab />}
         {tab === 'logs' && <LogTab />}

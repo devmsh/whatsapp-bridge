@@ -5,7 +5,7 @@ import type { MentionEntry } from './format'
 import { MessageBubble } from './MessageBubble'
 import { QuickReplyPicker } from './QuickReplyPicker'
 
-// The Mentions screen: every message where you were @-mentioned in a group,
+// The Mentions screen: messages from the last 14 days where you were @-mentioned in a group,
 // newest first, each shown with a little context (the message right before
 // and right after it — or two before, when the mention is the last message
 // in the chat) so you don't have to open the chat just to see what it's
@@ -70,7 +70,7 @@ export function MentionsView({
       <header className="shrink-0 border-b border-neutral-800 px-5 pt-4 pb-3">
         <h1 className="text-base font-semibold text-neutral-100">Mentions</h1>
         <p className="mt-0.5 text-xs text-neutral-500">
-          Every message where you were @-mentioned, newest first.
+          Messages where you were @-mentioned in the last 14 days, newest first.
         </p>
         {focus && (
           <p className="mt-1 text-xs text-emerald-700 [[data-theme=dark]_&]:text-emerald-400">
@@ -83,7 +83,7 @@ export function MentionsView({
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         {shown.length === 0 ? (
           <p className="text-sm text-neutral-600">
-            {focus ? <>No mentions in <bdi>{focus.name}</bdi> right now.</> : 'No mentions right now.'}
+            {focus ? <>No mentions in <bdi>{focus.name}</bdi> in the last 14 days.</> : 'No mentions in the last 14 days.'}
           </p>
         ) : (
           <div className="mx-auto max-w-2xl space-y-4">
