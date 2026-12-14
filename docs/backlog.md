@@ -11,8 +11,8 @@ Added: 2026-12-14
 Depends on: reply in my style v1
 
 ## Reply in my style: help build the voice clone sample
-Why: ElevenLabs needs 1-3 minutes of only the user's voice to make a clone, and the user makes the clone on the ElevenLabs site. The bridge holds about 66 voice notes the user sent. A local helper could join only the user's own notes (no other voices, no music) into one file on the Mac for the user to upload. Nothing is uploaded by the bridge.
-Where: a small CLI in `cmd/` using ffmpeg, reading `messages` where `is_from_me = 1` and `media_type` is ptt.
+Why: ElevenLabs needs 1-3 minutes of only the user's voice to make a clone, and the user makes the clone on the ElevenLabs site. The bridge holds about 1,890 voice notes the user recorded (not forwarded). A local helper could join only the user's own notes (no other voices, no music) into one file on the Mac for the user to upload. Nothing is uploaded by the bridge.
+Where: a small CLI in `cmd/` using ffmpeg, reading `messages` where `is_from_me = 1` and `media_type = voice_note` and `is_forwarded = 0` (forwarded audio is other people).
 Size: S
 Added: 2026-12-14
 Depends on: the user says they want it
