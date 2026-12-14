@@ -179,7 +179,7 @@ if (mode === 'speak') {
   const voiceID = String(input.voice_id || '').trim()
   const model = String(input.model_id || 'eleven_v4').trim()
   if (!text || !voiceID) out({ ok: false, error: 'text and voice_id are required' }, 1)
-  maxTurns = 12
+  maxTurns = 30
   systemPrompt = `You make ONE voice take with the ElevenLabs connector tools, then report the audio url.
 
 Steps:
@@ -251,7 +251,8 @@ const said = lastJSON(body) || {}
 
 if (mode === 'speak') {
   let url = audioURL
-  if (!url && typeof said.url === 'string' && said.url.startsWith('https://')) url = said.url
+  // Only the url read from the status tool's own reply is used. A url the
+  // model wrote itself is never trusted.
   if (url) out({ ok: true, url })
   const why =
     failure ||

@@ -88,6 +88,7 @@ func TestVoiceDownloadRules(t *testing.T) {
 	defer ts.Close()
 	s := voiceServer(t)
 	s.voiceHTTP = ts.Client()
+	allowTestVoiceHost(t)
 	dir := t.TempDir()
 	ctx := context.Background()
 
@@ -129,6 +130,7 @@ func TestVoicePreviewConnector(t *testing.T) {
 	defer ts.Close()
 	s := voiceServer(t)
 	s.voiceHTTP = ts.Client()
+	allowTestVoiceHost(t)
 	s.store.PutSyncState(styleVoiceIDKey, "myClone")
 	agent, inputs := fakeVoiceAgent(`{"ok":true,"url":"`+ts.URL+`/take.mp3"}`, nil)
 	s.voiceAgent = agent
@@ -277,5 +279,50 @@ func TestVoiceTagAndFathaSettings(t *testing.T) {
 	call(t, s.handleStyle, "PUT", "/api/v2/style", map[string]any{"voice_tag": " "}, &settings)
 	if settings["voice_tag"] != defaultVoiceTag {
 		t.Fatalf("blank tag = %v", settings["voice_tag"])
+	}
+}
+
+// allowTestVoiceHost lets the download reach the local test server
+// (127.0.0.1) during one test.
+func allowTestVoiceHost(t *testing.T) {
+	old := voiceHostOK
+	voiceHostOK = func(h string) bool { return h == "127.0.0.1" || old(h) }
+	t.Cleanup(func() { voiceHostOK = old })
+}
+
+func TestVoiceHostOK(t *testing.T) {
+	for _, h := range []string{"elevenlabsusercontent.com", "x.elevenlabsusercontent.com", "api.elevenlabs.io", "storage.googleapis.com"} {
+		if !voiceHostOK(h) {
+			t.Errorf("%s should be allowed", h)
+		}
+	}
+	for _, h := range []string{"127.0.0.1", "localhost", "evil.com", "elevenlabs.io.evil.com", "notelevenlabs.io"} {
+		if voiceHostOK(h) {
+			t.Errorf("%s should be refused", h)
+		}
+	}
+}
+
+func TestVoiceDownloadRefusesBadRedirect(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("audio"))
+	}))
+	defer plain.Close()
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/a.mp3", http.StatusFound)
+	}))
+	defer ts.Close()
+	s := voiceServer(t)
+	s.voiceHTTP = ts.Client()
+	allowTestVoiceHost(t)
+	if _, err := s.downloadVoiceAudio(context.Background(), ts.URL+"/take.mp3", t.TempDir()); err == nil {
+		t.Fatal("a redirect to http must be refused")
+	}
+}
+
+func TestVoiceDownloadRefusesOtherHost(t *testing.T) {
+	s := voiceServer(t)
+	if _, err := s.downloadVoiceAudio(context.Background(), "https://evil.com/a.mp3", t.TempDir()); err == nil {
+		t.Fatal("a host that is not ElevenLabs must be refused")
 	}
 }

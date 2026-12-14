@@ -147,6 +147,18 @@ func (s *Server) connectorTTS(ctx context.Context, voiceID, model, text, dir str
 // errVoiceDownloadAuth: the audio link needs a login we do not have.
 var errVoiceDownloadAuth = errors.New("the audio link needs a login, so the bridge cannot download it")
 
+// voiceHostOK says if an audio link may be downloaded. Only ElevenLabs
+// hosts (and the Google storage it uses for previews). Tests replace it.
+var voiceHostOK = func(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, d := range []string{"elevenlabs.io", "elevenlabsusercontent.com"} {
+		if h == d || strings.HasSuffix(h, "."+d) {
+			return true
+		}
+	}
+	return h == "storage.googleapis.com"
+}
+
 // downloadVoiceAudio downloads the audio at rawURL to a temp .mp3 in dir.
 // Only https links. At most voiceDownloadMax bytes, at most
 // voiceDownloadTimeout.
@@ -155,15 +167,31 @@ func (s *Server) downloadVoiceAudio(ctx context.Context, rawURL, dir string) (st
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", errors.New("audio link is not an https link")
 	}
+	if !voiceHostOK(u.Hostname()) {
+		return "", errors.New("audio link is not on an ElevenLabs host")
+	}
 	ctx, cancel := context.WithTimeout(ctx, voiceDownloadTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return "", err
 	}
-	client := s.voiceHTTP
-	if client == nil {
-		client = http.DefaultClient
+	base := s.voiceHTTP
+	if base == nil {
+		base = http.DefaultClient
+	}
+	// Copy the client so we can check every redirect: each hop must stay
+	// https and on an ElevenLabs host. This blocks a redirect to http or to
+	// a local server.
+	client := *base
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		if r.URL.Scheme != "https" || !voiceHostOK(r.URL.Hostname()) {
+			return errors.New("audio link redirects away from ElevenLabs")
+		}
+		return nil
 	}
 	resp, err := client.Do(req)
 	if err != nil {
