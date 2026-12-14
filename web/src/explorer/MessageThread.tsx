@@ -1111,8 +1111,8 @@ export function MessageThread({
               : []),
             {
               id: 'drafts',
-              label: 'Draft replies',
-              hint: 'Two or three candidate replies (AI)',
+              label: 'Reply in my style',
+              hint: 'Drafts that sound like you (AI)',
               icon: <span aria-hidden="true">✨</span>,
               onClick: () => setShowDrafts(true),
             },
@@ -1479,8 +1479,15 @@ export function MessageThread({
       {showDrafts && (
         <DraftRepliesPopover
           jid={jid}
-          onPick={(text) => {
+          newestTs={messages.reduce((max, m) => Math.max(max, m.timestamp || 0), 0)}
+          onPick={(text, quoteMsgId) => {
             setComposerDraft(text)
+            // Quote the message the draft answers, when it is loaded.
+            const target = quoteMsgId ? messages.find((m) => m.id === quoteMsgId) : undefined
+            if (target) {
+              setEditingMsg(null)
+              setReplyTo(target)
+            }
             setShowDrafts(false)
           }}
           onClose={() => setShowDrafts(false)}

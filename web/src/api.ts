@@ -1137,6 +1137,123 @@ export interface WorkingHoursConfig {
   feature_muted: string[]
 }
 
+// ---- Reply in my style (see docs/plans/2026-12-14-reply-in-my-style.md) ----
+
+export interface StyleWarning {
+  code: string
+  message: string
+}
+
+// StyleStats is how the user writes in one chat.
+export interface StyleStats {
+  my_count: number
+  their_count: number
+  median_words: number
+  p90_words: number
+  their_median_words: number
+  multiline_pct: number
+  max_lines: number
+  emoji_pct: number
+  top_emojis: { emoji: string; count: number }[] | null
+  laugh_pct: number
+  punctuation: Record<string, number> | null
+  full_stop_rare: boolean
+  frequent_words: string[] | null
+  latest: string[] | null
+  longest: string[] | null
+  script: 'arabic' | 'latin' | 'mixed' | ''
+  summary: string
+}
+
+// StylePerson is what the user told us about the other side of one chat.
+export interface StylePerson {
+  chat_jid: string
+  gender: '' | 'male' | 'female'
+  nickname: string
+  relation: string
+  private: boolean
+  auto_reply: boolean
+  ai_question_at: number
+  updated_at: number
+}
+
+export type PersonPatch = Partial<
+  Pick<StylePerson, 'gender' | 'nickname' | 'relation' | 'private' | 'auto_reply'>
+>
+
+export interface StyleCorrection {
+  id: number
+  chat_jid: string
+  chat_name: string
+  text: string
+  created_at: number
+}
+
+export interface ChatStyle {
+  stats: StyleStats
+  person: StylePerson
+  corrections: StyleCorrection[] | null
+}
+
+export interface StyleDraft {
+  text: string
+  style?: string
+  reason?: string
+  quote_msg_id: string
+  quote_preview: string
+  warnings: StyleWarning[] | null
+}
+
+export interface NeedsYou {
+  reason_code: 'secret_request' | 'decision' | 'unknown' | 'ai_question'
+  reason: string
+  message_id: string
+  message_preview: string
+  options: string[] | null
+}
+
+export interface DraftRequest {
+  instruction?: string
+  remember?: boolean
+}
+
+export interface DraftRepliesResult {
+  drafts: StyleDraft[] | null
+  needs_you: NeedsYou | null
+  stats_summary: string
+  newest_ts: number
+}
+
+export interface GlobalStyle {
+  about: string
+  auto_enabled: boolean
+  tts_ready: boolean
+  corrections: StyleCorrection[] | null
+  auto_chats: { jid: string; name: string }[] | null
+}
+
+export interface VoicePreview {
+  id: string
+  url: string
+  duration_s: number
+  heard: string
+}
+
+export interface AutoReply {
+  id: number
+  chat_jid: string
+  chat_name: string
+  trigger_msg_id: string
+  trigger_preview: string
+  status: 'sent' | 'left' | 'failed'
+  reason: string
+  text: string
+  options: string[] | null
+  sent_msg_id: string
+  created_at: number
+  seen: boolean
+}
+
 async function postJSON(path: string): Promise<void> {
   const res = await fetch(path, { method: 'POST' })
   if (!res.ok) {
@@ -1846,15 +1963,48 @@ export const api = {
     return res.json()
   },
 
-  draftReplies: async (
-    jid: string,
-  ): Promise<{ drafts: { text: string; style?: string; reason?: string }[] }> => {
-    const res = await fetch(`/api/v2/chats/${encodeURIComponent(jid)}/draft-replies`, {
-      method: 'POST',
-    })
+  // draftReplies asks for replies in the user's own style. body.instruction
+  // asks for a change ("shorter"); body.remember saves it as a correction.
+  draftReplies: (jid: string, body?: DraftRequest) =>
+    postBody<DraftRepliesResult>(
+      `/api/v2/chats/${encodeURIComponent(jid)}/draft-replies`,
+      body ?? {},
+    ),
+  chatStyle: async (jid: string): Promise<ChatStyle> => {
+    const res = await fetch(`/api/v2/chats/${encodeURIComponent(jid)}/style`)
     if (!res.ok) throw new Error(`${res.status}`)
     return res.json()
   },
+  setChatStyle: (jid: string, patch: PersonPatch) =>
+    putJSON<{ person: StylePerson }>(`/api/v2/chats/${encodeURIComponent(jid)}/style`, patch),
+  checkStyle: (chat_jid: string, text: string, howto?: boolean) =>
+    postBody<{ warnings: StyleWarning[] }>('/api/v2/style/check', { chat_jid, text, howto }),
+  globalStyle: async (): Promise<GlobalStyle> => {
+    const res = await fetch('/api/v2/style')
+    if (!res.ok) throw new Error(`${res.status}`)
+    return res.json()
+  },
+  setGlobalStyle: (patch: { about?: string; auto_enabled?: boolean }) =>
+    putJSON<GlobalStyle>('/api/v2/style', patch),
+  addStyleCorrection: (text: string, chat_jid?: string) =>
+    postBody<StyleCorrection>('/api/v2/style/corrections', { chat_jid, text }),
+  deleteStyleCorrection: (id: number) => del(`/api/v2/style/corrections/${id}`),
+  makeVoicePreview: (jid: string, text: string) =>
+    postBody<VoicePreview>('/api/v2/voice-preview', { jid, text }),
+  sendVoicePreview: (id: string, jid: string, quote_msg_id?: string) =>
+    postBody<{ success: boolean; message_id: string }>(
+      `/api/v2/voice-preview/${encodeURIComponent(id)}/send`,
+      { jid, quote_msg_id: quote_msg_id || undefined },
+    ),
+  deleteVoicePreview: (id: string) => del(`/api/v2/voice-preview/${encodeURIComponent(id)}`),
+  autoReplies: async (unseenOnly = true): Promise<{ items: AutoReply[]; unseen: number }> => {
+    const res = await fetch('/api/v2/auto-replies' + (unseenOnly ? '?unseen=1' : ''))
+    if (!res.ok) throw new Error(`${res.status}`)
+    return res.json()
+  },
+  // id 'all' marks every item seen.
+  markAutoReplySeen: (id: number | 'all') =>
+    postBody<{ ok: boolean }>(`/api/v2/auto-replies/${id}/seen`, {}),
 
   contactDashboard: async (jid: string): Promise<DashContact> => {
     const res = await fetch(`/api/v2/contacts/${encodeURIComponent(jid)}/dashboard`)
