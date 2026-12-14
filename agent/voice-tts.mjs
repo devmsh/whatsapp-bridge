@@ -126,6 +126,9 @@ let pollAfter = POLL_DEFAULT
 let statusCalls = 0
 let audioURL = ''
 let failure = ''
+let modelChangedText = false
+// The exact speak input from the bridge (set below in speak mode).
+const speak = { text: '', voiceID: '', model: '' }
 const voices = new Map()
 
 const preToolUse = async (hookInput) => {
@@ -138,6 +141,19 @@ const preToolUse = async (hookInput) => {
   if (name === T_SPEAK) {
     if (speakCalls >= 1) return deny('generate_speech was already called once. Never call it again. Poll the status.')
     speakCalls++
+    // Force the exact words, voice and model the bridge prepared. The model
+    // may drop harakat (the fatha before a final ة) or reword the voice tag,
+    // and then the accent comes out wrong. So we never use its copy.
+    const sent = hookInput.tool_input || {}
+    modelChangedText = sent.prompt !== speak.text
+    if (process.env.VOICE_TTS_DEBUG) console.error('DEBUG model prompt:', sent.prompt, '| forced:', speak.text)
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'allow',
+        updatedInput: { ...sent, prompt: speak.text, voice_id: speak.voiceID, model_id: speak.model, generations_count: 1 },
+      },
+    }
   }
   if (name === T_STATUS) {
     // Wait before each poll, so the model does not spin.
@@ -179,6 +195,9 @@ if (mode === 'speak') {
   const voiceID = String(input.voice_id || '').trim()
   const model = String(input.model_id || 'eleven_v4').trim()
   if (!text || !voiceID) out({ ok: false, error: 'text and voice_id are required' }, 1)
+  speak.text = text
+  speak.voiceID = voiceID
+  speak.model = model
   maxTurns = 30
   systemPrompt = `You make ONE voice take with the ElevenLabs connector tools, then report the audio url.
 
@@ -253,7 +272,7 @@ if (mode === 'speak') {
   let url = audioURL
   // Only the url read from the status tool's own reply is used. A url the
   // model wrote itself is never trusted.
-  if (url) out({ ok: true, url })
+  if (url) out({ ok: true, url, model_changed_text: modelChangedText })
   const why =
     failure ||
     (typeof said.error === 'string' && said.error) ||
