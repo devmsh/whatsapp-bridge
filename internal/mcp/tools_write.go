@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -362,4 +363,35 @@ func splitAndTrim(s string) []string {
 		}
 	}
 	return parts
+}
+
+// ── Reply in my style ───────────────────────────────────────────────
+
+func toolDraftReplies() mcp.Tool {
+	return mcp.NewTool("wa_draft_replies",
+		mcp.WithDescription("Draft replies for one chat in the user's OWN writing style (their length, words, emoji, no full stops if they use none). "+
+			"Returns {drafts:[{text, style, reason, quote_msg_id, quote_preview, warnings}], needs_you, stats_summary}. "+
+			"RULES: ALWAYS show the drafts to the user and get their OK before calling wa_reply. "+
+			"Never send a draft that has warnings. Never send anything when needs_you is set: tell the user why (needs_you.reason) and show needs_you.options. "+
+			"Send an approved draft with wa_reply (message_id = quote_msg_id). Hidden and archived chats are refused."),
+		mcp.WithString("chat_jid", mcp.Required(), mcp.Description("Chat JID to draft for")),
+		mcp.WithString("instruction", mcp.Description("Optional: what the user wants to say, or a fix like 'shorter' or 'say no politely'")),
+		mcp.WithToolAnnotation(mcp.ToolAnnotation{
+			ReadOnlyHint:    mcp.ToBoolPtr(false),
+			DestructiveHint: mcp.ToBoolPtr(false),
+		}),
+	)
+}
+
+func (s *Server) handleDraftReplies(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	args := req.GetArguments()
+	chatJID, _ := args["chat_jid"].(string)
+	if chatJID == "" {
+		return mcp.NewToolResultError("chat_jid is required"), nil
+	}
+	payload := map[string]any{}
+	if ins, _ := args["instruction"].(string); ins != "" {
+		payload["instruction"] = ins
+	}
+	return s.postAPIAny("/chats/"+url.PathEscape(chatJID)+"/draft-replies", payload)
 }

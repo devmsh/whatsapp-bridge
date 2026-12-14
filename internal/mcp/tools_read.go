@@ -999,3 +999,26 @@ func getInt(args map[string]any, key string, defaultVal int) int {
 	}
 	return defaultVal
 }
+
+func toolStyleCheck() mcp.Tool {
+	return mcp.NewTool("wa_style_check",
+		mcp.WithDescription("Check a reply text against the user's own writing style in one chat before sending. "+
+			"Returns {warnings:[{code, message}]}. Fix every warning (or ask the user) before sending with wa_reply or wa_send."),
+		mcp.WithString("chat_jid", mcp.Required(), mcp.Description("Chat JID the text is for")),
+		mcp.WithString("text", mcp.Required(), mcp.Description("The reply text to check")),
+		mcp.WithToolAnnotation(mcp.ToolAnnotation{
+			ReadOnlyHint:    mcp.ToBoolPtr(true),
+			DestructiveHint: mcp.ToBoolPtr(false),
+		}),
+	)
+}
+
+func (s *Server) handleStyleCheck(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	args := req.GetArguments()
+	chatJID, _ := args["chat_jid"].(string)
+	text, _ := args["text"].(string)
+	if chatJID == "" || text == "" {
+		return mcp.NewToolResultError("chat_jid and text are required"), nil
+	}
+	return s.postAPIAny("/style/check", map[string]any{"chat_jid": chatJID, "text": text})
+}

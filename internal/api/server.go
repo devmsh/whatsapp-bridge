@@ -62,6 +62,7 @@ func (s *Server) StartProfiler() {
 	s.embedder.Start()
 	s.startDebugHousekeeping()
 	s.startTaskArchiver()
+	s.startAutoReplier()
 }
 
 // NewServer creates a new API server. webFS is the embedded web UI (may be nil).
@@ -129,6 +130,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v2/reply", s.handleReply)
 	s.mux.HandleFunc("/api/v2/react", s.handleReact)
 	s.mux.HandleFunc("/api/v2/tts-send", s.handleTTSSend)
+	s.mux.HandleFunc("/api/v2/voice-preview", s.handleVoicePreview)
+	s.mux.HandleFunc("/api/v2/voice-preview/", s.handleVoicePreview)
+	s.mux.HandleFunc("/api/v2/auto-replies", s.handleAutoReplies)
+	s.mux.HandleFunc("/api/v2/auto-replies/", s.handleAutoReplies)
 	s.mux.HandleFunc("/api/v2/mention", s.handleMention)
 	s.mux.HandleFunc("/api/v2/forward", s.handleForward)
 	s.mux.HandleFunc("/api/v2/uploads", s.handleUpload)

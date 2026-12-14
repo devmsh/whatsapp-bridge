@@ -336,3 +336,36 @@ func b2i(b bool) int {
 	}
 	return 0
 }
+
+// CountAutoRepliesSent counts the auto replies sent since this time. An
+// empty chatJID counts every chat. The auto reply worker uses it for its
+// rate limits.
+func (s *Store) CountAutoRepliesSent(chatJID string, since int64) int {
+	var n int
+	if chatJID == "" {
+		s.DB.QueryRow(`SELECT COUNT(*) FROM auto_replies WHERE status = ? AND created_at >= ?`,
+			AutoReplySent, since).Scan(&n)
+	} else {
+		s.DB.QueryRow(`SELECT COUNT(*) FROM auto_replies WHERE status = ? AND created_at >= ? AND chat_jid = ?`,
+			AutoReplySent, since, chatJID).Scan(&n)
+	}
+	return n
+}
+
+// HasMyMessageSince reports whether I sent any message in one of these chats
+// at or after this time (for example, I answered from the phone). Pass every
+// JID form of the chat.
+func (s *Store) HasMyMessageSince(chatJIDs []string, ts int64) bool {
+	for _, jid := range chatJIDs {
+		if jid == "" {
+			continue
+		}
+		var n int
+		s.DB.QueryRow(`SELECT COUNT(*) FROM messages WHERE chat_jid = ? AND is_from_me = 1 AND timestamp >= ?`,
+			jid, ts).Scan(&n)
+		if n > 0 {
+			return true
+		}
+	}
+	return false
+}
