@@ -1228,8 +1228,22 @@ export interface GlobalStyle {
   about: string
   auto_enabled: boolean
   tts_ready: boolean
+  voice_id: string
+  voice_model: string
+  // "api" = ELEVENLABS_API_KEY is set; "connector" = the ElevenLabs connector.
+  voice_engine: 'api' | 'connector'
+  // How the voice sounds, sent as [tag] to eleven_v3 / eleven_v4.
+  voice_tag: string
+  // Add a fatha before a final ة, so the voice says "-a" not "-e".
+  voice_fatha_ta: boolean
   corrections: StyleCorrection[] | null
   auto_chats: { jid: string; name: string }[] | null
+}
+
+export interface VoiceOption {
+  voice_id: string
+  name: string
+  category: string
 }
 
 export interface VoicePreview {
@@ -1984,8 +1998,20 @@ export const api = {
     if (!res.ok) throw new Error(`${res.status}`)
     return res.json()
   },
-  setGlobalStyle: (patch: { about?: string; auto_enabled?: boolean }) =>
-    putJSON<GlobalStyle>('/api/v2/style', patch),
+  setGlobalStyle: (patch: {
+    about?: string
+    auto_enabled?: boolean
+    voice_id?: string
+    voice_model?: string
+    voice_tag?: string
+    voice_fatha_ta?: boolean
+  }) => putJSON<GlobalStyle>('/api/v2/style', patch),
+  styleVoices: async (): Promise<VoiceOption[]> => {
+    const res = await fetch('/api/v2/style/voices')
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.error || `${res.status}`)
+    return body.voices || []
+  },
   addStyleCorrection: (text: string, chat_jid?: string) =>
     postBody<StyleCorrection>('/api/v2/style/corrections', { chat_jid, text }),
   deleteStyleCorrection: (id: number) => del(`/api/v2/style/corrections/${id}`),

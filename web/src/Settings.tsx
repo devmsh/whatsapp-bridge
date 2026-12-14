@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type AIEngine, type GlobalStyle, type HiddenStorage, type MediaPolicy } from './api'
+import { api, type AIEngine, type GlobalStyle, type HiddenStorage, type MediaPolicy, type VoiceOption } from './api'
 import { isUnlocked } from './hidden'
 import { readTheme, setTheme, type ThemeChoice } from './theme'
 
@@ -225,16 +225,42 @@ function WritingStyleSetting() {
       .then((g) => {
         setState(g)
         setAbout(g.about || '')
+        setVoiceTag(g.voice_tag || '')
       })
       .catch((e) => setLoadError(e instanceof Error ? e.message : 'Could not load'))
   }, [])
 
-  async function save(patch: { about?: string; auto_enabled?: boolean }) {
+  const [voices, setVoices] = useState<VoiceOption[] | null>(null)
+  const [loadingVoices, setLoadingVoices] = useState(false)
+  const [voiceError, setVoiceError] = useState('')
+
+  async function loadVoices() {
+    setVoiceError('')
+    setLoadingVoices(true)
+    try {
+      setVoices(await api.styleVoices())
+    } catch (e) {
+      setVoiceError(e instanceof Error ? e.message : 'Could not load voices')
+    } finally {
+      setLoadingVoices(false)
+    }
+  }
+
+  const [voiceTag, setVoiceTag] = useState('')
+
+  async function save(patch: {
+    about?: string
+    auto_enabled?: boolean
+    voice_id?: string
+    voice_tag?: string
+    voice_fatha_ta?: boolean
+  }) {
     setError('')
     setSaved(false)
     try {
       const next = await api.setGlobalStyle(patch)
       setState(next)
+      if (patch.voice_tag !== undefined) setVoiceTag(next.voice_tag || '')
       if (patch.about !== undefined) setSaved(true)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save')
@@ -283,6 +309,79 @@ function WritingStyleSetting() {
         />
       </label>
       {saved && <p className="px-3 text-xs text-emerald-400">Saved ✓</p>}
+
+      <div className="mt-3 px-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm">Your voice</span>
+          <button
+            onClick={loadVoices}
+            disabled={loadingVoices}
+            className="rounded-md border border-neutral-700 px-2 py-1 text-xs hover:bg-neutral-800 disabled:opacity-50"
+          >
+            {loadingVoices ? 'Loading… (up to a minute)' : 'Load my voices'}
+          </button>
+        </div>
+        <p className="text-xs text-neutral-500">
+          {state.voice_id ? (
+            <>
+              Voice id: <span className="font-mono">{state.voice_id}</span>
+            </>
+          ) : (
+            'No voice picked yet.'
+          )}{' '}
+          ·{' '}
+          {state.voice_engine === 'api' ? 'Uses the API key' : 'Uses your ElevenLabs connector'}
+        </p>
+        {voices && (
+          <select
+            aria-label="Your voice"
+            value={state.voice_id}
+            onChange={(e) => save({ voice_id: e.target.value })}
+            className="mt-1 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-sm"
+          >
+            {!voices.some((v) => v.voice_id === state.voice_id) && (
+              <option value={state.voice_id}>
+                {state.voice_id ? `Current: ${state.voice_id}` : 'Pick a voice'}
+              </option>
+            )}
+            {voices.map((v) => (
+              <option key={v.voice_id} value={v.voice_id}>
+                {v.name}
+                {v.category ? ` (${v.category})` : ''}
+              </option>
+            ))}
+          </select>
+        )}
+        {voices && voices.length === 0 && (
+          <p className="text-xs text-neutral-500">No voices found.</p>
+        )}
+        {voiceError && <p className="text-xs text-red-400">{voiceError}</p>}
+        <label className="mt-2 block">
+          <span className="text-xs text-neutral-400">How the voice sounds (eleven_v3 and eleven_v4 only)</span>
+          <input
+            value={voiceTag}
+            maxLength={120}
+            onChange={(e) => setVoiceTag(e.target.value)}
+            onBlur={() => voiceTag !== (state.voice_tag || '') && save({ voice_tag: voiceTag })}
+            placeholder="casual, low and unhurried voice"
+            className="mt-1 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-sm"
+          />
+        </label>
+        <label className="mt-2 flex items-center justify-between">
+          <span className="text-xs text-neutral-400">
+            Say a final ة as &quot;-a&quot;, not &quot;-e&quot; (adds a fatha)
+          </span>
+          <input
+            type="checkbox"
+            checked={state.voice_fatha_ta}
+            onChange={(e) => save({ voice_fatha_ta: e.target.checked })}
+            className="h-4 w-4 accent-emerald-500"
+          />
+        </label>
+        <p className="mt-1 text-xs text-neutral-500">
+          Make your clone on elevenlabs.io (Instant Voice Clone), then load your voices and pick it.
+        </p>
+      </div>
 
       <label className="mt-2 flex items-center justify-between rounded-lg px-3 py-2">
         <span className="text-sm">Auto reply</span>

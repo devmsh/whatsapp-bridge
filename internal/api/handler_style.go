@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -61,7 +62,8 @@ func (s *Server) handleChatStyle(w http.ResponseWriter, r *http.Request, jid str
 // handleStyle routes /api/v2/style and /api/v2/style/...
 //
 //	GET  /style                   -> settings
-//	PUT  /style                   body: any of {about, auto_enabled} -> settings
+//	PUT  /style                   body: any of {about, auto_enabled, voice_id, voice_model, voice_tag, voice_fatha_ta} -> settings
+//	GET  /style/voices            -> {voices: [{voice_id, name, category}]}
 //	POST /style/corrections       body {chat_jid?, text} -> Correction
 //	DELETE /style/corrections/{id} -> {ok: true}
 //	POST /style/check             body {chat_jid, text, howto?} -> {warnings}
@@ -76,6 +78,8 @@ func (s *Server) handleStyle(w http.ResponseWriter, r *http.Request) {
 		s.handleStyleCorrectionDelete(w, r, strings.TrimPrefix(sub, "corrections/"))
 	case sub == "check":
 		s.handleStyleCheck(w, r)
+	case sub == "voices":
+		s.handleStyleVoices(w, r)
 	default:
 		jsonError(w, 404, "not found")
 	}
@@ -88,6 +92,10 @@ func (s *Server) handleStyleSettings(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			About       *string `json:"about"`
 			AutoEnabled *bool   `json:"auto_enabled"`
+			VoiceID     *string `json:"voice_id"`
+			VoiceModel  *string `json:"voice_model"`
+			VoiceTag    *string `json:"voice_tag"`
+			FathaTa     *bool   `json:"voice_fatha_ta"`
 		}
 		if err := decodeJSON(r, &body); err != nil {
 			jsonError(w, 400, "bad JSON")
@@ -101,6 +109,41 @@ func (s *Server) handleStyleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.AutoEnabled != nil {
 			if err := s.store.SetAutoReplyEnabled(*body.AutoEnabled); err != nil {
+				jsonError(w, 500, err.Error())
+				return
+			}
+		}
+		if body.VoiceTag != nil {
+			tag := strings.TrimSpace(*body.VoiceTag)
+			if len([]rune(tag)) > 120 || strings.ContainsAny(tag, "[]\n\r") {
+				jsonError(w, 400, "voice_tag: at most 120 characters, no [ ] and no new lines")
+				return
+			}
+			if err := s.store.PutSyncState(styleVoiceTagKey, tag); err != nil {
+				jsonError(w, 500, err.Error())
+				return
+			}
+		}
+		if body.FathaTa != nil {
+			v := "0"
+			if *body.FathaTa {
+				v = "1"
+			}
+			if err := s.store.PutSyncState(styleVoiceFathaTaKey, v); err != nil {
+				jsonError(w, 500, err.Error())
+				return
+			}
+		}
+		for key, v := range map[string]*string{styleVoiceIDKey: body.VoiceID, styleVoiceModelKey: body.VoiceModel} {
+			if v == nil {
+				continue
+			}
+			val := strings.TrimSpace(*v)
+			if !voiceSettingRe.MatchString(val) {
+				jsonError(w, 400, "voice_id and voice_model may only have letters, digits, _ and -")
+				return
+			}
+			if err := s.store.PutSyncState(key, val); err != nil {
 				jsonError(w, 500, err.Error())
 				return
 			}
@@ -134,17 +177,43 @@ func (s *Server) styleSettings(r *http.Request) map[string]any {
 		}
 	}
 	return map[string]any{
-		"about":        s.store.StyleAbout(),
-		"auto_enabled": s.store.AutoReplyEnabled(),
-		"tts_ready":    s.ttsReady(),
-		"corrections":  corr,
-		"auto_chats":   chats,
+		"about":          s.store.StyleAbout(),
+		"auto_enabled":   s.store.AutoReplyEnabled(),
+		"tts_ready":      s.ttsReady(),
+		"voice_id":       s.voiceID(),
+		"voice_model":    s.voiceModel(),
+		"voice_engine":   s.voiceEngine(),
+		"voice_tag":      s.voiceTag(),
+		"voice_fatha_ta": s.voiceFathaTa(),
+		"corrections":    corr,
+		"auto_chats":     chats,
 	}
 }
 
-// ttsReady: voice notes need both the ElevenLabs API key and a voice id.
+// ttsReady: voice notes need a voice id. With no API key the ElevenLabs
+// connector is used; we assume it is there, and errors show when a voice
+// note is made.
 func (s *Server) ttsReady() bool {
-	return s.cfg != nil && s.cfg.ElevenLabsAPIKey != "" && s.cfg.ElevenLabsVoiceID != ""
+	return s.voiceID() != ""
+}
+
+// voiceSettingRe: a voice id or model name. Empty clears the setting.
+var voiceSettingRe = regexp.MustCompile(`^[A-Za-z0-9_-]{0,64}$`)
+
+// handleStyleVoices lists the voices the user can pick in Settings.
+//
+//	GET /api/v2/style/voices -> {voices: [{voice_id, name, category}]}
+func (s *Server) handleStyleVoices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	voices, err := s.listVoices(r.Context())
+	if err != nil {
+		jsonError(w, 502, err.Error())
+		return
+	}
+	jsonOK(w, map[string]any{"voices": voices})
 }
 
 func (s *Server) handleStyleCorrectionAdd(w http.ResponseWriter, r *http.Request) {

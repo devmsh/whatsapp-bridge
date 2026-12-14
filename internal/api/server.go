@@ -44,6 +44,12 @@ type Server struct {
 	// draftAgent, when set, runs in place of the draft-reply.mjs sidecar.
 	// Tests only.
 	draftAgent func(ctx context.Context, stdin string) (string, error)
+	// voiceAgent, when set, runs in place of the voice-tts.mjs sidecar.
+	// Tests only.
+	voiceAgent func(ctx context.Context, stdin string) (string, error)
+	// voiceHTTP, when set, is the HTTP client for voice downloads and the
+	// ElevenLabs voice list. Tests only.
+	voiceHTTP *http.Client
 }
 
 // StartProfiler starts the background entity-profiling worker and daily refresh.
