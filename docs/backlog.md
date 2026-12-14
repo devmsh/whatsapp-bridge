@@ -3,6 +3,20 @@
 Ideas we decided not to do now. Top = most valuable next. One idea = one
 block. When an idea is done or dropped, delete its block.
 
+## Reply in my style: bulk event replies (Eid, weddings, condolences)
+Why: the original skill (whatsapp-impersonate) answers everyone who congratulated the user since a time, one short varied line each, with the right wish for single, engaged or married people. Our v1 (2026-12-14) drafts one chat at a time. Needs: "chats with incoming wishes since X" list, a one-line-per-person preview, `chat_style.relation` for married or engaged, and a varied line per person.
+Where: new endpoint next to `DraftInMyStyle` in `internal/api/handler_drafts.go`, a new screen in `web/src/explorer/`.
+Size: M
+Added: 2026-12-14
+Depends on: reply in my style v1
+
+## Reply in my style: help build the voice clone sample
+Why: ElevenLabs needs 1-3 minutes of only the user's voice to make a clone, and the user makes the clone on the ElevenLabs site. The bridge holds about 66 voice notes the user sent. A local helper could join only the user's own notes (no other voices, no music) into one file on the Mac for the user to upload. Nothing is uploaded by the bridge.
+Where: a small CLI in `cmd/` using ffmpeg, reading `messages` where `is_from_me = 1` and `media_type` is ptt.
+Size: S
+Added: 2026-12-14
+Depends on: the user says they want it
+
 ## Files with an unclear name but no text inside
 Why: the file reader (2026-11-28) reads only the text layer. A scanned PDF has none, so it gets a 'skipped' row ("no text inside"). Old Excel `.xls` and `.zip` have no local reader. Some Arabic PDFs come out partly broken (bad font maps). Idea: render page 1 with `sips` to a JPEG and send it to the image describer (Haiku) when the text is empty or mostly broken.
 Where: `readDocument` in `internal/api/media_worker.go`, `internal/doctext/doctext.go`.

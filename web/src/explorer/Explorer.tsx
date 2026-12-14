@@ -36,6 +36,7 @@ import { NewslettersPanel } from './NewslettersPanel'
 import { ProfilingStatusModal } from './ProfilingStatus'
 import { BriefingModal } from './BriefingView'
 import { SearchBar } from './Search'
+import { AutoReplyLog } from './AutoReplyLog'
 import Rail, { type RailItem } from './Rail'
 import { HiddenLockModal } from './HiddenLock'
 import { HideChatDialog } from './HideChatDialog'
@@ -1374,6 +1375,7 @@ export function Explorer({ device }: { device?: DeviceInfo }) {
             WhatsApp does it. Contacts is reached through the compose button
             in the header ("New chat"). Focus is a switch on a circle page. */}
 
+        {tab === 'chats' && <AutoReplyLog onOpenChat={(jid) => openChat(jid)} />}
         {tab === 'chats' && (
           <ChatList
             view={chatView}

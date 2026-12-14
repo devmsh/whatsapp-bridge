@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type AIEngine, type HiddenStorage, type MediaPolicy } from './api'
+import { api, type AIEngine, type GlobalStyle, type HiddenStorage, type MediaPolicy } from './api'
 import { isUnlocked } from './hidden'
 import { readTheme, setTheme, type ThemeChoice } from './theme'
 
@@ -209,6 +209,146 @@ function HiddenStorageSetting() {
   )
 }
 
+// WritingStyleSetting is "My writing style": a note about how the user
+// writes, the global auto reply switch, the chats with auto reply on, and the
+// saved corrections.
+function WritingStyleSetting() {
+  const [state, setState] = useState<GlobalStyle | null>(null)
+  const [about, setAbout] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  useEffect(() => {
+    api
+      .globalStyle()
+      .then((g) => {
+        setState(g)
+        setAbout(g.about || '')
+      })
+      .catch((e) => setLoadError(e instanceof Error ? e.message : 'Could not load'))
+  }, [])
+
+  async function save(patch: { about?: string; auto_enabled?: boolean }) {
+    setError('')
+    setSaved(false)
+    try {
+      const next = await api.setGlobalStyle(patch)
+      setState(next)
+      if (patch.about !== undefined) setSaved(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save')
+    }
+  }
+
+  async function removeCorrection(id: number) {
+    if (!state) return
+    setError('')
+    try {
+      await api.deleteStyleCorrection(id)
+      setState({ ...state, corrections: (state.corrections || []).filter((c) => c.id !== id) })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete')
+    }
+  }
+
+  if (!state) {
+    return loadError ? (
+      <div className="mb-6">
+        <div className="mb-2 text-sm font-medium">My writing style</div>
+        <p className="px-3 text-xs text-neutral-500">
+          Not available yet ({loadError}). Update the bridge and open Settings again.
+        </p>
+      </div>
+    ) : null
+  }
+  const corrections = state.corrections || []
+  const autoChats = state.auto_chats || []
+  return (
+    <div className="mb-6">
+      <div className="mb-2 text-sm font-medium">My writing style</div>
+      <label className="block px-3">
+        <span className="text-xs text-neutral-400">About me and how I write</span>
+        <textarea
+          dir="auto"
+          rows={3}
+          value={about}
+          onChange={(e) => {
+            setAbout(e.target.value)
+            setSaved(false)
+          }}
+          onBlur={() => about !== (state.about || '') && save({ about })}
+          placeholder="e.g. I write short lines, mostly Arabic, no greetings."
+          className="mt-1 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-sm"
+        />
+      </label>
+      {saved && <p className="px-3 text-xs text-emerald-400">Saved ✓</p>}
+
+      <label className="mt-2 flex items-center justify-between rounded-lg px-3 py-2">
+        <span className="text-sm">Auto reply</span>
+        <input
+          type="checkbox"
+          checked={state.auto_enabled}
+          onChange={(e) => save({ auto_enabled: e.target.checked })}
+          className="h-4 w-4 accent-emerald-500"
+        />
+      </label>
+      <ul className="px-3 text-xs text-neutral-500">
+        <li>Off by default. It only works in chats where you turn it on.</li>
+        <li>It never sends money, codes, decisions, voice, or answers to &quot;is this AI?&quot;.</li>
+        <li>Risky messages are left for you. Every send is in the log.</li>
+      </ul>
+
+      <div className="mt-3 px-3">
+        <div className="text-xs text-neutral-400">Chats with auto reply on</div>
+        {autoChats.length === 0 ? (
+          <p className="text-xs text-neutral-500">
+            None. Open a chat, then Reply in my style, then About this person.
+          </p>
+        ) : (
+          <ul className="mt-1 space-y-0.5 text-sm">
+            {autoChats.map((c) => (
+              <li key={c.jid} dir="auto">
+                {c.name || c.jid}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="mt-3 px-3">
+        <div className="text-xs text-neutral-400">Corrections</div>
+        {corrections.length === 0 ? (
+          <p className="text-xs text-neutral-500">
+            None yet. Tick &quot;Remember this&quot; when you ask for a change to a draft.
+          </p>
+        ) : (
+          <ul className="mt-1 space-y-1">
+            {corrections.map((c) => (
+              <li key={c.id} className="flex items-start justify-between gap-2 text-sm">
+                <span dir="auto">
+                  {c.text}
+                  <span className="ms-2 text-xs text-neutral-500">
+                    {c.chat_jid ? c.chat_name || c.chat_jid : 'all chats'}
+                  </span>
+                </span>
+                <button
+                  onClick={() => removeCorrection(c.id)}
+                  aria-label="Delete correction"
+                  className="shrink-0 text-xs text-neutral-500 hover:text-red-400"
+                >
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {error && <p className="mt-1 px-3 text-xs text-red-400">{error}</p>}
+    </div>
+  )
+}
+
 // MediaSettings is a modal to control which media auto-downloads. Changes apply
 // to newly received messages immediately and persist across restarts.
 export function MediaSettings({ onClose }: { onClose: () => void }) {
@@ -244,7 +384,7 @@ export function MediaSettings({ onClose }: { onClose: () => void }) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl border border-neutral-800 bg-neutral-900 p-6 text-neutral-100"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-neutral-800 bg-neutral-900 p-6 text-neutral-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
@@ -259,6 +399,8 @@ export function MediaSettings({ onClose }: { onClose: () => void }) {
         <AIEngineSetting />
 
         <HiddenStorageSetting />
+
+        <WritingStyleSetting />
 
         <div className="mb-2 text-sm font-medium">Media download</div>
 
