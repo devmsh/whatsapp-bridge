@@ -65,7 +65,7 @@ Where: the vectors in `message_embeddings`, `internal/embed/classifier.go`,
 task extraction in `internal/extract/`.
 Size: M
 Added: 2026-11-27
-Depends on: the meeting embedding filter; about 200 reviewed tasks
+Depends on: about 200 reviewed tasks
 
 ## Find a meeting's new messages by meaning
 
@@ -77,7 +77,7 @@ Where: `internal/extract/meetings_update.go` (`RefreshChatMeetings`),
 `message_embeddings`.
 Size: M
 Added: 2026-11-27
-Depends on: the meeting embedding filter
+Depends on: nothing
 
 ## Record an ad hoc call as its own thing
 
@@ -240,7 +240,8 @@ Where: `agent/circle-digest.mjs`, `briefing.mjs`, `draft-reply.mjs`,
 `profile.mjs` → calls through `internal/extract/adapters`.
 Size: M
 Added: 2026-09-12
-Depends on: task extraction engine (the adapter port)
+Depends on: nothing
+- Check: the engine switch (2026-11-27) is set to Claude today. Confirm the local model is still wanted for these four.
 
 ## Embedding-based duplicate detection
 
@@ -252,7 +253,7 @@ Where: `internal/extract/dedupe.go`; embed task titles with `internal/embed`
 and store them next to `message_embeddings`.
 Size: M
 Added: 2026-09-12
-Depends on: the meeting embedding filter
+Depends on: nothing
 
 ## Escalate low-confidence chunks to Claude
 
@@ -262,7 +263,8 @@ Where: `internal/extract/pipeline.go`; the Claude chunk adapter already
 exists after phase 1.
 Size: S
 Added: 2026-09-12
-Depends on: task extraction engine, eval numbers showing where local is weak
+Depends on: eval numbers showing where local is weak
+- Check: the engine switch (2026-11-27) is set to Claude today. If Claude stays the engine for all chunks, this idea is not needed.
 
 ## Stop tracking the 14 MB `whatsapp-mcp` binary in git
 
@@ -279,7 +281,7 @@ Depends on: nothing
 Why: a 15 MB status video download blocked the event loop for up to 90 s
 (seen in the bridge log). Stories are not saved since 2026-11-27, but any big
 video or document in a chat still downloads in the message handler. The hotspot spec
-(`specs/2026-07-18-pause-media-download-on-hotspot-design.md`) covers the same
+(`docs/superpowers/specs/2026-07-18-pause-media-download-on-hotspot-design.md`) covers the same
 problem and was never built.
 Where: `internal/wa` media download path.
 Size: M
