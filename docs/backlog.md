@@ -3,6 +3,29 @@
 Ideas we decided not to do now. Top = most valuable next. One idea = one
 block. When an idea is done or dropped, delete its block.
 
+## Moves: reuse the dry run's draft_id for the real send
+- **Why:** each batch calls the brain's AI twice (dry run + real call). The extractor gives a draft_id after a dry run, so the real call can reuse it.
+- **Where:** `internal/brain/moves.go` sendBatch.
+- **Size:** S
+- **Added:** 2026-12-21
+- **Depends on:** the brain's draft_id contract (ask the brain session for the exact field).
+
+## Old AI profiles of brain people still feed prompts
+- Why: profiles made before T4-2 may hold old job guesses. They still feed the draft "chat purpose" and circle summaries.
+- Why now: the brain work (2026-12-20) stopped new job guesses, but the old rows are left as they are and still reach drafts and circle digests. Small and not blocked.
+- Where: `entity_profiles` (contact rows of brain-known work people), drafts and the circle digest (`profileLine` in `internal/api/profiles.go`).
+- Size: S
+- Added: 2026-12-20
+- Depends on: nothing.
+
+## Brain client chats: 17 against 3 old flags
+- Why: the brain calls 17 chats client chats (some are DMs), so team_client tasks can now appear there (D5: the brain wins). Check for noise after a week.
+- Why now: the week of live tasks ends on 2026-12-27. One look at the review queue now says if D5 made noise.
+- Where: `internal/brain/clients.go`, `extract.TeamClientOwner`.
+- Size: S
+- Added: 2026-12-20
+- Depends on: a week of live tasks.
+
 ## Reply in my style: bulk event replies (Eid, weddings, condolences)
 Why: the original skill (whatsapp-impersonate) answers everyone who congratulated the user since a time, one short varied line each, with the right wish for single, engaged or married people. Our v1 (2026-12-14) drafts one chat at a time. Needs: "chats with incoming wishes since X" list, a one-line-per-person preview, `chat_style.relation` for married or engaged, and a varied line per person.
 Where: new endpoint next to `DraftInMyStyle` in `internal/api/handler_drafts.go`, a new screen in `web/src/explorer/`.
@@ -16,6 +39,7 @@ Where: a small CLI in `cmd/` using ffmpeg, reading `messages` where `is_from_me 
 Size: S
 Added: 2026-12-14
 Depends on: the user says they want it
+- Check: a clone of the user's voice already exists in ElevenLabs and voice replies use it. Ask if a better sample is still wanted.
 
 ## Files with an unclear name but no text inside
 Why: the file reader (2026-11-28) reads only the text layer. A scanned PDF has none, so it gets a 'skipped' row ("no text inside"). Old Excel `.xls` and `.zip` have no local reader. Some Arabic PDFs come out partly broken (bad font maps). Idea: render page 1 with `sips` to a JPEG and send it to the image describer (Haiku) when the text is empty or mostly broken.
@@ -157,23 +181,13 @@ Size: S
 Added: 2026-09-18
 Depends on: nothing
 
-## Fill in circle keywords
-
-Why: only 2 of 22 circles have keywords, and a keyword in a meeting title is a
-full vote. "اجتماع Acmi" and "الخطوة التالية في Atlas" have no circle today
-only because "Acmi" and "Atlas" are not keywords of Acme and Atlas
-Transformation. This is data entry in the Circles screen, not code.
-Where: Circles screen, `circles.keywords`
-Size: S
-Added: 2026-09-18
-Depends on: nothing
-
 ## Grow the task-extraction golden set
 
 Why: the set is 7 slices, 37 tasks, labelled by one reader, all from one
-10-week window. A single slice moves recall by two points, and only 4 tasks
-sit on a message with a mention or reply, so owner accuracy cannot be measured
-at all. Every number in the design's Evidence section rests on this.
+10-week window. A single slice moves recall by two points. Every number in the
+design's Evidence section rests on this. Owner accuracy now has its own tool,
+`cmd/owner-eval` (2026-12-20, truth sets built from the database), so this set
+is for task precision and recall.
 Where: `store/eval/` (gitignored). `go run ./cmd/extract-eval -label "<chat>"
 -from <date> -to <date>` prints a slice and writes the skeleton to fill in.
 Four unlabelled slices are already waiting in `store/eval-unlabelled/`.
@@ -279,7 +293,7 @@ Depends on: nothing
 Why: a 15 MB status video download blocked the event loop for up to 90 s
 (seen in the bridge log). Stories are not saved since 2026-11-27, but any big
 video or document in a chat still downloads in the message handler. The hotspot spec
-(`specs/2026-07-18-pause-media-download-on-hotspot-design.md`) covers the same
+(`docs/superpowers/specs/2026-07-18-pause-media-download-on-hotspot-design.md`) covers the same
 problem and was never built.
 Where: `internal/wa` media download path.
 Size: M
@@ -298,3 +312,17 @@ both would need an `"@all:"+groupJID` check alongside the self-pattern one.
 Size: S
 Added: 2026-09-13
 Depends on: nothing
+
+## Show the task owner source (pick / brain) on the review screen
+- Why: the source is saved with the task since 2026-12-20 (`tasks.assignee_source`: pick, mention, reply, name, brain, ...). The review screen shows it only for the brain case. A reviewer still cannot see why the other owners were picked.
+- Where: `web/src/explorer/TaskView.tsx` (the owner line), `tasks.assignee_source`.
+- Size: S
+- Added: 2026-12-20
+- Depends on: nothing.
+
+## Rethink the other features the bridge and meeting-scribe both have
+- Why: both apps run their own speech-to-text plus a refine step, their own Ask/search, their own MCP, their own Mac shell app and Claude logs. The bridge's circle digests and meeting-scribe's subject pages both summarize by entity. Each copy costs upkeep. The brainstorm on 2026-12-20 took goals first and left these for a second round.
+- Where: bridge `internal/mediadesc`, `internal/mcp`, `macapp/`, circle digest; meeting-scribe `helper/server/modules/{transcribe,ask,subjects}`, `helper/mcp`, `app/`.
+- Size: L
+- Added: 2026-12-20
+- Depends on: nothing. Goals went live in the brain and the bridge on 2026-12-21, so the digest vs subjects question can be looked at now.
